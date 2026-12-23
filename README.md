@@ -1,4 +1,5 @@
 [README.md](https://github.com/user-attachments/files/36742326/README.md)
+![Results of scans](garak results.png)
 # Garak Control
 
 A simple desktop window for [garak](https://github.com/NVIDIA/garak), NVIDIA's free tool that attacks an AI model with trick questions to find its weak spots.
