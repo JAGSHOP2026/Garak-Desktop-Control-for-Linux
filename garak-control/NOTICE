@@ -1,0 +1,28 @@
+Garak Control
+=============
+
+Copyright 2026 The Garak Control Authors (@JAG_2026 & Claude AI )
+Licensed under the Apache License, Version 2.0. See the LICENSE file.
+
+Developed from garak, the LLM vulnerability scanner.
+  Project:  https://github.com/NVIDIA/garak
+  Website:  https://garak.ai
+
+  Copyright (c) 2023 Leon Derczynski
+  Copyright (c) 2023 NVIDIA CORPORATION & AFFILIATES
+  Portions Copyright (c) 2023 and 2025 NVIDIA CORPORATION & AFFILIATES.
+  All rights reserved.
+  Licensed under the Apache License, Version 2.0. A full copy of the license
+  is in ui/garak-license.txt.
+
+Garak Control doesn't contain or alter garak's program code. It downloads the
+official release and runs it unmodified. The names of garak's tests, and the
+number of questions in each, come from garak 0.18.0.
+
+Please cite the garak paper:
+  Leon Derczynski, Erick Galinkin, Jeffrey Martin, Subho Majumdar, Nanna Inie.
+  "garak: A Framework for Security Probing Large Language Models." 2024.
+  https://arxiv.org/abs/2406.11036
+
+Garak Control is independent. It isn't made, sponsored or endorsed by NVIDIA
+or the garak authors.

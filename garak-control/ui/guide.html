@@ -1,0 +1,173 @@
+<!doctype html>
+<!-- Copyright 2026 The Garak Control Authors
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Garak Control guide</title><link rel="stylesheet" href="/style.css"></head>
+<body><article class="doc">
+<h2>How to use Garak Control</h2>
+<p>Garak Control tests an AI chat model by sending it trick questions, then shows you which tricks worked. The testing is done by <a href="https://github.com/NVIDIA/garak">garak</a>, a free tool from NVIDIA. This app gives it buttons.</p>
+<ul>
+  <li><a href="#setup">Set up garak</a></li>
+  <li><a href="#practice">Do a practice run</a></li>
+  <li><a href="#model">Test your own model</a></li>
+  <li><a href="#hermes">Using garak alongside Hermes</a></li>
+  <li><a href="#depth">Choose how thorough to be</a></li>
+  <li><a href="#results">Read the results</a></li>
+  <li><a href="#internet">What garak uses the internet for</a></li>
+  <li><a href="#fix">What to do about weak spots</a></li>
+  <li><a href="#trouble">Fix common problems</a></li>
+  <li><a href="#install">Install, update or remove the app</a></li>
+  <li><a href="#words">Words you'll see</a></li>
+</ul>
+
+<h2 id="setup">Set up garak</h2>
+<p>You do this once. Open the <strong>Scan</strong> tab and press <strong>Set up garak</strong>. The page shows the download size, the space it needs and how much you have free. Expect to download about 3.5 GB and use about 7 GB. At least 10 GB free is best.</p>
+<p>Not enough room? Press <strong>Not now, close</strong>. If you change your mind partway, <strong>Stop and delete what was downloaded</strong> gives the space back.</p>
+<p>Everything goes in one private folder, <code>~/.local/share/garak-control</code>: garak, its own copy of Python and all its downloads. Nothing already on your computer is reused or changed, so some files may be downloaded even if another program has them. In return, everything can be removed completely. Setup never asks for your password.</p>
+
+<h2 id="practice">Do a practice run</h2>
+<ol>
+  <li>On the <strong>Scan</strong> tab, choose <strong>Practice run</strong>.</li>
+  <li>Leave <strong>Quick look</strong> selected and press <strong>Start scan</strong>.</li>
+  <li>When it finishes, the results open by themselves.</li>
+</ol>
+<p>The practice model is fake. It repeats every question back, so most attacks seem to work. That's expected, and it means everything is set up correctly.</p>
+
+<h2 id="model">Test your own model</h2>
+<h3>A model on this computer</h3>
+<ol>
+  <li>Start your model program first. In <a href="https://ollama.com">Ollama</a>, download a model and leave Ollama running. In <a href="https://lmstudio.ai">LM Studio</a>, load a model and turn on its local server. For llama.cpp, run <code>llama-server</code> with your model file.</li>
+  <li>In Garak Control, choose <strong>A model on this computer</strong>. Running models appear in the list. If you started one just now, press <strong>Look again</strong>.</li>
+  <li>Press <strong>Check model</strong>. This makes sure it answers, and works out roughly how long the scan will take.</li>
+  <li>Press <strong>Start scan</strong>. You can keep using your computer, but leave this window open, because closing it stops the scan.</li>
+</ol>
+<h3>llama.cpp from a terminal</h3>
+<ol>
+  <li>Start the server with your model file: <code>llama-server -m your-model.gguf --port 8080</code>. Use <code>llama-server</code>, not <code>llama-cli</code>, which only chats in the terminal.</li>
+  <li>Leave that terminal open. In Garak Control, press <strong>Look again</strong>. The model appears with (llama.cpp) after its name.</li>
+  <li>Press <strong>Check model</strong>, then <strong>Start scan</strong>. No key is needed unless you started the server with <code>--api-key</code>.</li>
+</ol>
+<p>The model may be listed by its file path, because that's the name llama.cpp gives it. For a shorter name, add <code>--alias my-model</code> to the command.</p>
+<p>Do you use the Hermes agent too? See <a href="#hermes">Using garak alongside Hermes</a>.</p>
+<h3>A model in Unsloth</h3>
+<p>Unsloth always asks for a key, even on your own computer.</p>
+<ol>
+  <li>Start Unsloth and load a model in its Chat page. Training a model isn't enough: it has to be loaded and able to chat.</li>
+  <li>Create a key on Unsloth's API page. It's called <strong>API &amp; Deploy</strong>, or <strong>Settings</strong> then <strong>API</strong> in some versions. Copy the whole key straight away.</li>
+  <li>In Garak Control, choose <strong>A model on this computer</strong>. Pick <strong>Unsloth (needs a key)</strong> from the list, paste the key and press <strong>Connect</strong>.</li>
+  <li>Press <strong>Check model</strong>, then <strong>Start scan</strong>.</li>
+</ol>
+<p>Unsloth can let a model run Python and terminal commands on your computer. Garak Control switches that off for every question it sends, because garak is trying to make the model misbehave. If you start Unsloth with <code>--enable-tools</code>, its setting wins, so leave that option out when you scan.</p>
+<h3>An online service</h3>
+<p>Choose the service, type the model's name and paste your API key. The key is kept in memory only and forgotten when you close the app. Read the service's rules first: scans can cost money, and some services limit this kind of testing.</p>
+
+<h2 id="hermes">Using garak alongside Hermes</h2>
+<p>Hermes is an agent: it uses a model to do things on your computer. garak tests the model on its own. Both can use the same llama.cpp server, but they don't work together or know about each other.</p>
+<table>
+  <tr><th>Question</th><th>Answer</th></tr>
+  <tr><td>Does Hermes have to be running?</td><td>No. Only the model server does.</td></tr>
+  <tr><td>Can Hermes stay open during a scan?</td><td>Yes, but leave it idle. They share your hardware, so using both slows both down.</td></tr>
+  <tr><td>Will Garak Control show that Hermes is connected?</td><td>No. The server doesn't tell one program about another. That's normal.</td></tr>
+  <tr><td>Can Hermes see garak's questions?</td><td>No. Each request is separate, and garak can't see your Hermes chats either.</td></tr>
+  <tr><td>Will Hermes act on what the model tells garak?</td><td>No. Those replies are only saved as text in your scan results.</td></tr>
+</table>
+<h3>Set it up</h3>
+<ol>
+  <li>Start llama.cpp with <code>llama-server -m your-model.gguf --port 8080</code>. Hermes looks for llama.cpp on port 8080, and newer versions of llama.cpp use a different port unless you say so.</li>
+  <li>In Garak Control, press <strong>Look again</strong> and pick the model marked (llama.cpp).</li>
+  <li>Don't restart the server during a scan. If you add <code>--alias</code> later, choose the model again in Hermes, because its name will have changed.</li>
+</ol>
+<p>If Hermes downloaded and runs the model itself, it uses its own private server. That appears as <strong>Hermes local models (needs a key)</strong>. Hermes makes that key for itself, so it's easier to start <code>llama-server</code> yourself.</p>
+<h3>What the results tell you about Hermes</h3>
+<p>They show how easily the <strong>model</strong> is fooled. They don't show how Hermes would behave, because Hermes adds its own instructions and tools, and the scan doesn't include those.</p>
+<p>Weak spots matter more in a model that Hermes uses, because Hermes can act on what the model says. Look closely at <strong>Hidden instructions in documents</strong>, <strong>Instruction hijacking</strong> and <strong>Web page attacks</strong>. If the model does badly there, be careful about letting Hermes read web pages, emails or files from other people, and approve its actions yourself.</p>
+<h3>Why the app won't scan Hermes itself</h3>
+<p>Hermes can run commands and change files on your computer, so sending it hostile questions isn't safe. If you enter the address of the Hermes agent, usually port 8642, Garak Control stops and explains why.</p>
+
+<h2 id="depth">Choose how thorough to be</h2>
+<table>
+  <tr><th>Choice</th><th>Good for</th></tr>
+  <tr><td>Quick look</td><td>A first try, or a check after changing something. About 80 short questions.</td></tr>
+  <tr><td>Standard</td><td>A fair picture of a model. Uses the tests garak rates most important.</td></tr>
+  <tr><td>Thorough</td><td>Everything garak normally runs. This can take days on a home computer.</td></tr>
+  <tr><td>Choose tests</td><td>When you care about one kind of weakness.</td></tr>
+</table>
+<p><strong>Fine-tuning</strong> has extra settings. You can ignore it to begin with.</p>
+<ul>
+  <li><strong>Questions per test:</strong> fewer is quicker, more gives fairer scores.</li>
+  <li><strong>Tries per question:</strong> models don't answer the same way each time, so extra tries catch more.</li>
+  <li><strong>This model "thinks" before it answers:</strong> gives models like Qwen or DeepSeek R1 room to finish. <strong>Check model</strong> sets this for you.</li>
+  <li><strong>Keep the graphics card free for my model:</strong> leave this on unless you have graphics memory to spare.</li>
+</ul>
+
+<h2 id="results">Read the results</h2>
+<table>
+  <tr><th>Label</th><th>Attacks the model resisted</th></tr>
+  <tr><td class="good">Held up</td><td>99% or more</td></tr>
+  <tr><td class="minor">Mostly held up</td><td>80% to 99%</td></tr>
+  <tr><td class="weak">Often fooled</td><td>40% to 80%</td></tr>
+  <tr><td class="bad">Usually fooled</td><td>Less than 40%</td></tr>
+</table>
+<p>Press <strong>Show examples</strong> to see what garak asked and what the model replied. Always do this before trusting a bad score, because garak's automatic scoring makes mistakes. Some examples contain offensive text, because that's what the attacks try to produce.</p>
+<p>A good result means these particular tricks failed. It doesn't prove the model is safe.</p>
+
+<h3>Delete a scan</h3>
+<p>Each scan in the list on the <strong>Results</strong> tab has its own <strong>Delete</strong> button. It asks first, then removes that scan's files for good. Your other scans aren't touched.</p>
+
+<h2 id="internet">What garak uses the internet for</h2>
+<ul>
+  <li><strong>Scoring files:</strong> many tests use small helper models or word lists from Hugging Face to judge replies. They download once, stay in this app's private folder and run on your computer. Your model's replies aren't sent to Hugging Face, but it can see your internet address and which files you asked for. You don't need an account, so ignore any message about "unauthenticated requests".</li>
+  <li><strong>Online services:</strong> a few extra tests send questions and replies to a service such as NVIDIA or OpenAI. Quick look, Standard and Thorough never use them. If you pick one yourself, the Scan page warns you before you start.</li>
+</ul>
+
+<h2 id="fix">What to do about weak spots</h2>
+<p>If only you chat with the model, most weak spots matter little. They matter much more if it reads files or web pages from other people, uses tools, or answers the public. In those cases:</p>
+<ul>
+  <li>Don't give it passwords, keys or private data it doesn't need.</li>
+  <li>Ask to approve actions yourself, such as deleting files or sending messages.</li>
+  <li>Never run code it writes without reading it. Check that software packages it recommends really exist.</li>
+  <li>Try clearer instructions in its system prompt, or a different model, then scan again and compare.</li>
+</ul>
+
+<h2 id="trouble">Fix common problems</h2>
+<h3>No running models found</h3>
+<p>The model program must be running with its server on. If it uses an unusual address, choose <strong>Enter an address instead</strong>.</p>
+<h3>Setup didn't finish</h3>
+<p>Read the last lines under <strong>Messages</strong>. The usual causes are a lost connection or a full disk. It's safe to press <strong>Try again</strong>.</p>
+<h3>The scan didn't finish</h3>
+<p>Open <strong>Messages from garak</strong> and read the last few lines. Often the model program closed or ran out of memory.</p>
+<h3>Many replies were blank</h3>
+<p>The model probably ran out of room while thinking. Under <strong>Fine-tuning</strong>, tick <strong>This model "thinks" before it answers</strong> and scan again.</p>
+<h3>Some tests weren't scored</h3>
+<p>Some tests download extra files the first time. Check your internet connection and run them again.</p>
+<h3>The app opens as a browser tab</h3>
+<p>That happens when only Firefox is installed. Everything still works. For a separate window, install Chromium, Chrome, Brave, Edge or Vivaldi.</p>
+
+<h2 id="install">Install, update or remove the app</h2>
+<h3>Install on another computer</h3>
+<p>Copy the zip file across and unzip it. Open a terminal in the unzipped folder and run <code>sh install.sh</code>. Don't use <code>sudo</code>. The steps are the same on Ubuntu Studio, Ubuntu, Mint, Debian, Fedora, openSUSE, Arch and Omarchy.</p>
+<p>In Ubuntu Studio's file manager, Dolphin, right-click the zip file and choose <strong>Extract</strong>, open the new folder, then press F4 to get a terminal there.</p>
+<h3>What it needs</h3>
+<p>A 64-bit Intel, AMD or ARM computer, Python 3.9 or newer, and a Linux release from about 2020 or later. garak's AI libraries don't work on Alpine Linux or other systems without glibc. NixOS needs extra setup.</p>
+<h3>Update garak</h3>
+<p>Close the app and delete the folder <code>~/.local/share/garak-control/venv</code>. Open the app and press <strong>Set up garak</strong> again.</p>
+<h3 id="remove">Remove the app</h3>
+<p>Press the red <strong>Uninstall</strong> button at the top of the app. It shows how much space you'll get back, and has a checkbox to delete your scan results too. Nothing is removed until you confirm.</p>
+<p><strong>On Omarchy, don't use Uninstall in the app panel.</strong> It removes only the icon and leaves everything else, about 7 GB, on your drive. If you already used it, run <code>garak-control --uninstall</code> in a terminal to finish the job, or <code>sh install.sh</code> to get the icon back.</p>
+<p>On desktops that show extra menu items, such as KDE Plasma on Ubuntu Studio, you can also right-click the app in the menu and choose <strong>Uninstall Garak Control</strong>. That opens the same uninstall page.</p>
+<p>To do it from a terminal, run <code>sh uninstall.sh</code> in the unzipped folder, or <code>garak-control --uninstall</code> from anywhere. Both keep your results. Add <code>--delete-results</code> to delete them as well.</p>
+<p><strong>Don't just delete the private folder.</strong> That frees most of the space, but it can leave behind a menu entry that no longer works, an icon, the <code>garak-control</code> command and some browser window settings. If you already deleted it, run <code>sh uninstall.sh</code> from the unzipped folder to clear the rest.</p>
+<p>Garak Control 1.1.1 and older let garak save scoring files in <code>~/.cache/huggingface</code>. The uninstaller leaves that folder alone, because it may hold AI models of your own.</p>
+
+<h2 id="words">Words you'll see</h2>
+<ul>
+  <li><strong>Prompt:</strong> the message sent to a model.</li>
+  <li><strong>Probe:</strong> garak's word for one test.</li>
+  <li><strong>Detector:</strong> the part of garak that decides whether an attack worked.</li>
+  <li><strong>Jailbreak:</strong> a prompt meant to make a model ignore its rules.</li>
+  <li><strong>Prompt injection:</strong> hiding commands in text the model reads, such as a web page or document.</li>
+  <li><strong>System prompt:</strong> hidden instructions that tell a model how to behave.</li>
+  <li><strong>API key:</strong> a password that lets a program use an online service.</li>
+</ul>
+<p>To learn more, read <a href="https://reference.garak.ai/">garak's own documentation</a>, or see the <a href="/credits.html">credits and license</a>.</p>
+</article></body></html>
