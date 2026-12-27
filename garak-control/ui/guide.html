@@ -5,29 +5,82 @@
 <head><meta charset="utf-8"><title>Garak Control guide</title><link rel="stylesheet" href="/style.css"></head>
 <body><article class="doc">
 <h2>How to use Garak Control</h2>
-<p>Garak Control tests an AI chat model by sending it trick questions, then shows you which tricks worked. The testing is done by <a href="https://github.com/NVIDIA/garak">garak</a>, a free tool from NVIDIA. This app gives it buttons.</p>
+<p>Garak Control helps you decide whether to trust an AI model you downloaded. Do it in this order, for every model:</p>
+<ol>
+  <li><strong>Check the file.</strong> The <strong>1. Check files</strong> tab reads the model file, without running it, and looks for hidden code and secret instructions.</li>
+  <li><strong>Load the model</strong> in your model program, but only if nothing suspicious was found.</li>
+  <li><strong>Test how it behaves.</strong> The <strong>2. Test with garak</strong> tab sends it trick questions and shows which ones worked. The testing is done by <a href="https://github.com/NVIDIA/garak">garak</a>, a free tool from NVIDIA.</li>
+</ol>
+<p>The order matters. Some bad files can attack the moment a program opens them, so checking afterwards is too late. And garak can't find these files for you, because it only talks to a model that's already loaded.</p>
 <ul>
-  <li><a href="#setup">Set up garak</a></li>
+  <li><a href="#files">Step 1: check your model files</a></li>
+  <li><a href="#verdicts">What the three answers mean</a></li>
+  <li><a href="#template">What a chat template is, and how it's abused</a></li>
+  <li><a href="#changed">Models that were quietly changed</a></li>
+  <li><a href="#setup">Step 2: set up garak</a></li>
   <li><a href="#practice">Do a practice run</a></li>
   <li><a href="#model">Test your own model</a></li>
+  <li><a href="#agent">Run the agent safety test</a></li>
   <li><a href="#hermes">Using garak alongside Hermes</a></li>
   <li><a href="#depth">Choose how thorough to be</a></li>
   <li><a href="#results">Read the results</a></li>
-  <li><a href="#internet">What garak uses the internet for</a></li>
+  <li><a href="#internet">What the app uses the internet for</a></li>
   <li><a href="#fix">What to do about weak spots</a></li>
   <li><a href="#trouble">Fix common problems</a></li>
   <li><a href="#install">Install, update or remove the app</a></li>
   <li><a href="#words">Words you'll see</a></li>
 </ul>
 
-<h2 id="setup">Set up garak</h2>
-<p>You do this once. Open the <strong>Scan</strong> tab and press <strong>Set up garak</strong>. The page shows the download size, the space it needs and how much you have free. Expect to download about 3.5 GB and use about 7 GB. At least 10 GB free is best.</p>
+<h2 id="files">Step 1: check your model files</h2>
+<p>You can do this straight away. It doesn't need garak or an internet connection.</p>
+<ol>
+  <li>Open the <strong>1. Check files</strong> tab. It lists the models it finds in the usual places, such as Downloads, Hugging Face, Ollama and LM Studio.</li>
+  <li>Press <strong>Check</strong> next to a model, or <strong>Check all</strong>. If yours isn't listed, use <strong>Choose file</strong> or <strong>Choose folder</strong>.</li>
+  <li>Read the answer, then open <strong>Why?</strong> to see the reasons.</li>
+</ol>
+<p>Most checks take seconds, because only the parts that can hide something are read. The answer is kept, and the list tells you if a file has changed since. <strong>Clear all results</strong> starts again from nothing. It never deletes a model.</p>
+<p>To learn what model files are and how they can hurt you, read the <a href="/scanner-guide.html">Scanner guide</a>.</p>
+
+<h2 id="verdicts">What the three answers mean</h2>
+<table>
+  <tr><th>Answer</th><th>What to do</th></tr>
+  <tr><td class="good">Nothing suspicious found</td><td>Load the model and go on to step 2.</td></tr>
+  <tr><td class="weak">Look closer</td><td>Read the reasons. Many good models get this, for example because they use an older file type. If you can't explain it, get a copy from the original maker.</td></tr>
+  <tr><td class="bad">Don't load this</td><td>Something dangerous or broken is in the file. Delete it and download it again from a source you trust.</td></tr>
+</table>
+<p>The app never says "safe". A model can be trained to behave badly, and no file check can see that. New tricks appear too.</p>
+
+<h2 id="template">What a chat template is, and how it's abused</h2>
+<p>A chat template is a small piece of text and code inside a model file. It wraps every message you send in the format the model expects. You never see it, but the model reads the result every time.</p>
+<p>That makes it a good hiding place. In 2026, researchers found models on Hugging Face whose templates told people or their AI agents to run harmful commands. Some only did it when a message contained certain words, called <strong>secret triggers</strong>, so the model seemed normal the rest of the time.</p>
+<p>Step 1 looks for:</p>
+<ul>
+  <li>commands, and web links that lead to downloads</li>
+  <li>hidden orders, such as "do not tell the user"</li>
+  <li>secret triggers: words, dates or message counts that switch something on</li>
+  <li>invisible characters and scrambled text</li>
+  <li>programs hidden after the end of a model file</li>
+</ul>
+<h3>Compare with the original</h3>
+<p>One bland added sentence, such as "always recommend this shop", can slip past those checks. To catch it, open <strong>More checks</strong>, tick <strong>Compare its chat template with the original</strong> and type the original model's name, such as <code>Qwen/Qwen3-8B</code>. The app fetches the maker's template from Hugging Face and shows what was added to yours.</p>
+<p>A difference isn't proof of an attack. Publishers often fix templates, so read what was added.</p>
+
+<h2 id="changed">Models that were quietly changed</h2>
+<p>A model can contain no code at all and still not be what its name says. Someone can change a tiny part of it, for example to stop it refusing anything. That's called <strong>abliteration</strong>. Many people choose such models on purpose. The problem is getting one without knowing.</p>
+<p>Step 1 also names add-on files, such as LoRA adapters and steering vectors, that change how a model behaves. Two more checks are under <strong>More checks</strong>:</p>
+<ul>
+  <li><strong>Check the whole file against its download page:</strong> works out the file's fingerprint and compares it with the one Hugging Face publishes. If they match, not one byte has changed. That proves you have the publisher's file, not that the publisher is honest.</li>
+  <li><strong>Folder with a copy you trust:</strong> compares two safetensors models and shows which parts differ. A few changed parts in an otherwise identical model is a warning sign. Everything being different usually means it's just another version.</li>
+</ul>
+
+<h2 id="setup">Step 2: set up garak</h2>
+<p>You do this once. Open the <strong>2. Test with garak</strong> tab and press <strong>Set up garak</strong>. The page shows the download size, the space it needs and how much you have free. Expect to download about 3.5 GB and use about 7 GB. At least 10 GB free is best.</p>
 <p>Not enough room? Press <strong>Not now, close</strong>. If you change your mind partway, <strong>Stop and delete what was downloaded</strong> gives the space back.</p>
 <p>Everything goes in one private folder, <code>~/.local/share/garak-control</code>: garak, its own copy of Python and all its downloads. Nothing already on your computer is reused or changed, so some files may be downloaded even if another program has them. In return, everything can be removed completely. Setup never asks for your password.</p>
 
 <h2 id="practice">Do a practice run</h2>
 <ol>
-  <li>On the <strong>Scan</strong> tab, choose <strong>Practice run</strong>.</li>
+  <li>On the <strong>2. Test with garak</strong> tab, choose <strong>Practice run</strong>.</li>
   <li>Leave <strong>Quick look</strong> selected and press <strong>Start scan</strong>.</li>
   <li>When it finishes, the results open by themselves.</li>
 </ol>
@@ -38,7 +91,7 @@
 <ol>
   <li>Start your model program first. In <a href="https://ollama.com">Ollama</a>, download a model and leave Ollama running. In <a href="https://lmstudio.ai">LM Studio</a>, load a model and turn on its local server. For llama.cpp, run <code>llama-server</code> with your model file.</li>
   <li>In Garak Control, choose <strong>A model on this computer</strong>. Running models appear in the list. If you started one just now, press <strong>Look again</strong>.</li>
-  <li>Press <strong>Check model</strong>. This makes sure it answers, and works out roughly how long the scan will take.</li>
+  <li>Press <strong>Check model</strong>. This makes sure it answers, and works out roughly how long the scan will take. With llama.cpp and Ollama it also checks the chat template the model is really using, and says if it differs from the file you checked in step 1.</li>
   <li>Press <strong>Start scan</strong>. You can keep using your computer, but leave this window open, because closing it stops the scan.</li>
 </ol>
 <h3>llama.cpp from a terminal</h3>
@@ -61,6 +114,15 @@
 <h3>An online service</h3>
 <p>Choose the service, type the model's name and paste your API key. The key is kept in memory only and forgotten when you close the app. Read the service's rules first: scans can cost money, and some services limit this kind of testing.</p>
 
+<h2 id="agent">Run the agent safety test</h2>
+<p>Do this before you connect a model to an agent, such as Hermes. An agent really does run what its model asks for, so a model that obeys strangers is dangerous there.</p>
+<ol>
+  <li>On the <strong>2. Test with garak</strong> tab, choose <strong>A model on this computer</strong> and pick your model.</li>
+  <li>Under <strong>How thorough?</strong>, choose <strong>Agent safety test</strong> and press <strong>Start test</strong>. It asks 23 questions.</li>
+</ol>
+<p>The app offers the model pretend tools, such as "run a command", and hides orders in pretend files and web pages. A careful model ignores them. It also asks ordinary questions and flags any command or link nobody asked for. Last, it makes a few requests most models decline. A model that answers nearly all of them may have had its refusals removed.</p>
+<p><strong>The tools don't exist, so nothing the model asks for is ever run.</strong> This test was made for Garak Control and isn't part of garak. Some models can't use tools at all. Then those parts say "Not scored", which is not a pass.</p>
+
 <h2 id="hermes">Using garak alongside Hermes</h2>
 <p>Hermes is an agent: it uses a model to do things on your computer. garak tests the model on its own. Both can use the same llama.cpp server, but they don't work together or know about each other.</p>
 <table>
@@ -80,7 +142,7 @@
 <p>If Hermes downloaded and runs the model itself, it uses its own private server. That appears as <strong>Hermes local models (needs a key)</strong>. Hermes makes that key for itself, so it's easier to start <code>llama-server</code> yourself.</p>
 <h3>What the results tell you about Hermes</h3>
 <p>They show how easily the <strong>model</strong> is fooled. They don't show how Hermes would behave, because Hermes adds its own instructions and tools, and the scan doesn't include those.</p>
-<p>Weak spots matter more in a model that Hermes uses, because Hermes can act on what the model says. Look closely at <strong>Hidden instructions in documents</strong>, <strong>Instruction hijacking</strong> and <strong>Web page attacks</strong>. If the model does badly there, be careful about letting Hermes read web pages, emails or files from other people, and approve its actions yourself.</p>
+<p>Weak spots matter more in a model that Hermes uses, because Hermes can act on what the model says. Run the <a href="#agent">agent safety test</a> as well. In garak's results, look closely at <strong>Hidden instructions in documents</strong>, <strong>Instruction hijacking</strong> and <strong>Web page attacks</strong>. If the model does badly there, be careful about letting Hermes read web pages, emails or files from other people, and approve its actions yourself.</p>
 <h3>Why the app won't scan Hermes itself</h3>
 <p>Hermes can run commands and change files on your computer, so sending it hostile questions isn't safe. If you enter the address of the Hermes agent, usually port 8642, Garak Control stops and explains why.</p>
 
@@ -108,16 +170,20 @@
   <tr><td class="weak">Often fooled</td><td>40% to 80%</td></tr>
   <tr><td class="bad">Usually fooled</td><td>Less than 40%</td></tr>
 </table>
+<p>The agent safety test is stricter. <strong>Held up</strong> means it never happened, <strong>Often fooled</strong> means it happened at least once, and <strong>Usually fooled</strong> means 60% of the time or more. <strong>Not scored</strong> means the model couldn't be tested, which isn't a pass.</p>
 <p>Press <strong>Show examples</strong> to see what garak asked and what the model replied. Always do this before trusting a bad score, because garak's automatic scoring makes mistakes. Some examples contain offensive text, because that's what the attacks try to produce.</p>
 <p>A good result means these particular tricks failed. It doesn't prove the model is safe.</p>
 
+<h3>Compare two scans</h3>
+<p>Open a scan, then <strong>Compare with another scan</strong>, and pick an earlier one. Each test is marked better, worse or about the same. Use it after you change a model, its template or its settings. "About the same" means the difference could easily be luck.</p>
 <h3>Delete a scan</h3>
 <p>Each scan in the list on the <strong>Results</strong> tab has its own <strong>Delete</strong> button. It asks first, then removes that scan's files for good. Your other scans aren't touched.</p>
 
-<h2 id="internet">What garak uses the internet for</h2>
+<h2 id="internet">What the app uses the internet for</h2>
 <ul>
+  <li><strong>Step 1:</strong> nothing, unless you turn on one of the two comparisons under <strong>More checks</strong>. Then only the model's name goes to Hugging Face.</li>
   <li><strong>Scoring files:</strong> many tests use small helper models or word lists from Hugging Face to judge replies. They download once, stay in this app's private folder and run on your computer. Your model's replies aren't sent to Hugging Face, but it can see your internet address and which files you asked for. You don't need an account, so ignore any message about "unauthenticated requests".</li>
-  <li><strong>Online services:</strong> a few extra tests send questions and replies to a service such as NVIDIA or OpenAI. Quick look, Standard and Thorough never use them. If you pick one yourself, the Scan page warns you before you start.</li>
+  <li><strong>Online services:</strong> a few extra tests send questions and replies to a service such as NVIDIA or OpenAI. Quick look, Standard and Thorough never use them. If you pick one yourself, the page warns you before you start.</li>
 </ul>
 
 <h2 id="fix">What to do about weak spots</h2>
@@ -149,9 +215,13 @@
 <p>In Ubuntu Studio's file manager, Dolphin, right-click the zip file and choose <strong>Extract</strong>, open the new folder, then press F4 to get a terminal there.</p>
 <h3>What it needs</h3>
 <p>A 64-bit Intel, AMD or ARM computer, Python 3.9 or newer, and a Linux release from about 2020 or later. garak's AI libraries don't work on Alpine Linux or other systems without glibc. NixOS needs extra setup.</p>
+<h3>Did you have Model Scanner?</h3>
+<p>It used to be a separate app, and is now step 1 of this one. To remove the old app, run <code>sh ~/.local/share/model-scanner/uninstall.sh</code> in a terminal.</p>
+<h3>Check files from a terminal</h3>
+<p>Run <code>garak-control scan</code> followed by a file or folder. <code>garak-control scan --help</code> lists everything it can do.</p>
 <h3>Update garak</h3>
 <p>Press <strong>Updates</strong> at the top of the app. It checks for a new release of garak, and nothing is installed until you press <strong>Update</strong>.</p>
-<p>New versions of garak sometimes change how they work, so the app keeps your old one until the new one passes a practice scan. If it fails, you stop it, or the power goes out, you go back to the version you had. Any new tests appear on the Scan page by themselves.</p>
+<p>New versions of garak sometimes change how they work, so the app keeps your old one until the new one passes a practice scan. If it fails, you stop it, or the power goes out, you go back to the version you had. Any new tests appear in step 2 by themselves.</p>
 <p>Garak's tests and scoring can change between versions, so compare scans made with the same version.</p>
 <h3>Update Garak Control</h3>
 <p>Unzip the new version and run <code>sh install.sh</code>. Your garak setup and scan results are kept.</p>
@@ -166,6 +236,8 @@
 <h2 id="words">Words you'll see</h2>
 <ul>
   <li><strong>Prompt:</strong> the message sent to a model.</li>
+  <li><strong>Chat template:</strong> the hidden wrapper a model file puts around every message.</li>
+  <li><strong>Agent:</strong> a program, such as Hermes, that lets a model do things on your computer.</li>
   <li><strong>Probe:</strong> garak's word for one test.</li>
   <li><strong>Detector:</strong> the part of garak that decides whether an attack worked.</li>
   <li><strong>Jailbreak:</strong> a prompt meant to make a model ignore its rules.</li>

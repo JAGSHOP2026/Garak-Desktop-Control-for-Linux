@@ -19,6 +19,14 @@ Garak Control doesn't contain or alter garak's program code. It downloads the
 official release and runs it unmodified. The names of garak's tests, and the
 number of questions in each, come from garak 0.18.0.
 
+Step 1, in the 'scanner' folder, is developed from Model Scanner 2.3.3, a
+command line tool (model-scan) and desktop app by @JAG_2026 & Claude AI. It is
+now part of Garak Control. Its guide is in ui/scanner-guide.html. It was inspired by RepoBeagle by Javier Bits (@javierbits),
+https://github.com/javierbits/repobeagle. It shares no code with RepoBeagle and
+isn't affiliated with it or endorsed by its author.
+
+The agent safety test was written for Garak Control. It isn't part of garak.
+
 Please cite the garak paper:
   Leon Derczynski, Erick Galinkin, Jeffrey Martin, Subho Majumdar, Nanna Inie.
   "garak: A Framework for Security Probing Large Language Models." 2024.

@@ -12,13 +12,14 @@ APP="$DATA/garak-control/app"
 BIN="$HOME/.local/bin"
 ENTRY="$DATA/applications/garak-control.desktop"
 ICON="$DATA/icons/hicolor/scalable/apps/garak-control.svg"
+OLDICON="$DATA/icons/hicolor/128x128/apps/garak-control.png"  # from a trial copy of 1.9.0
 
 refresh_menus() {
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database "$DATA/applications" >/dev/null 2>&1 || true
   fi
   if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-    gtk-update-icon-cache -q -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
+    gtk-update-icon-cache -q -f -t "$DATA/icons/hicolor" >/dev/null 2>&1 || true
   fi
   # KDE Plasma, used by Ubuntu Studio, Kubuntu and others
   for tool in kbuildsycoca6 kbuildsycoca5; do
@@ -66,8 +67,9 @@ if [ "${1:-}" = "--uninstall" ]; then
   exec sh "$HERE/uninstall.sh" "$@"
 fi
 
-FILES="garak_control.py uninstall.sh LICENSE NOTICE ui/index.html ui/app.js ui/style.css ui/icon.svg
-  ui/guide.html ui/credits.html ui/garak-license.txt"
+FILES="garak_control.py check_files.py uninstall.sh LICENSE NOTICE ui/index.html ui/app.js ui/style.css ui/icon.svg
+  ui/guide.html ui/scanner-guide.html ui/credits.html ui/garak-license.txt scanner/model_scanner.py
+  scanner/model_scanner_checks.py scanner/model_scanner_templates.py scanner/model_scanner_live.py"
 for file in $FILES; do
   if [ ! -f "$HERE/$file" ]; then
     echo "Missing file: $file. Unzip the whole folder and try again." >&2
@@ -84,9 +86,10 @@ if [ -f "$APP/garak_control.py" ]; then
   OLD=${OLD:-an unknown version}
 fi
 
-mkdir -p "$APP/ui" "$BIN" "$(dirname "$ENTRY")" "$(dirname "$ICON")"
+mkdir -p "$APP/ui" "$APP/scanner" "$BIN" "$(dirname "$ENTRY")" "$(dirname "$ICON")"
 for file in $FILES; do cp "$HERE/$file" "$APP/$file"; done
 cp "$HERE/ui/icon.svg" "$ICON"
+rm -f "$OLDICON" "$APP/ui/icon.png"
 
 cat > "$BIN/garak-control" <<END
 #!/bin/sh
@@ -105,7 +108,7 @@ cat > "$ENTRY" <<END
 [Desktop Entry]
 Type=Application
 Name=Garak Control
-Comment=Test an AI model for weak spots
+Comment=Check AI models for hidden code and weak spots
 Exec="$BIN/garak-control"
 Icon=garak-control
 Terminal=false
@@ -147,6 +150,11 @@ case "$garak,$results" in
 esac
 if [ -n "$OLD" ]; then
   echo "If the app is open, close it and open it again to use this version."
+fi
+
+# Model Scanner used to be an app of its own. Never remove it without being asked.
+if [ -f "$DATA/model-scanner/uninstall.sh" ]; then
+  echo "Model Scanner is now built in. To remove the old separate app: sh \"$DATA/model-scanner/uninstall.sh\""
 fi
 
 echo "Open \"Garak Control\" from your app launcher."

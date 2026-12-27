@@ -1,6 +1,9 @@
 # Garak Control
 
-A simple desktop window for [garak](https://github.com/NVIDIA/garak), NVIDIA's free tool that attacks an AI model with trick questions to find its weak spots.
+A simple desktop app for checking AI models you download, in two steps:
+
+1. **Check files.** Reads a model file without running it, and looks for hidden code, poisoned chat templates and secret triggers. Do this before you load any model.
+2. **Test with garak.** Sends the loaded model trick questions using [garak](https://github.com/NVIDIA/garak), NVIDIA's free tool, to find its weak spots.
 
 This is an independent project. It isn't made or endorsed by NVIDIA.
 
@@ -16,9 +19,9 @@ Works the same on Ubuntu Studio, Ubuntu, Mint, Debian, Fedora, openSUSE, Arch, O
    ```
 
 3. Open **Garak Control** from your app launcher.
-4. Press **Set up garak**. This downloads garak and its AI libraries, which are about 3.5 GB to download and 7 GB once installed. You do this once.
+4. Use **1. Check files** straight away. For step 2, open **2. Test with garak** and press **Set up garak**. This downloads garak and its AI libraries, which are about 3.5 GB to download and 7 GB once installed. You do this once.
 
-The **Guide** tab in the app explains everything step by step.
+The **Guide** tab in the app explains everything step by step. **Scanner guide** explains model files and their dangers from scratch.
 
 ### What you need
 
@@ -27,7 +30,23 @@ The **Guide** tab in the app explains everything step by step.
 - A Linux release from about 2020 or later, built on glibc 2.28 or newer. Alpine Linux won't work, because garak's AI libraries aren't made for it, and NixOS needs extra setup.
 - For a proper app window: Chromium, Chrome, Brave, Edge or Vivaldi. With only Firefox, the app opens as a browser tab.
 
-## Your first scan
+## Step 1: check your files
+
+Open **1. Check files** and press **Check** next to a model, or **Check all**. You get one of three answers:
+
+| Answer | What to do |
+| --- | --- |
+| Nothing suspicious found | Load the model and go on to step 2 |
+| Look closer | Read the reasons first. Many good models get this |
+| Don't load this | Delete it and download it again from a source you trust |
+
+It never says "safe", because no file check can prove that. **More checks** can also compare a model's chat template with the original maker's, compare the whole file with its download page, or compare it with a copy you trust. The first two use the internet and send only the model's name.
+
+**Clear all results** sets every model back to "Not checked yet". It never deletes a model file.
+
+From a terminal: `garak-control scan FILE-OR-FOLDER`. Had the separate Model Scanner app? Remove it with `sh ~/.local/share/model-scanner/uninstall.sh`.
+
+## Step 2: your first scan
 
 1. Choose **Practice run** and **Quick look**, then **Start scan**. This uses a fake model, so it only checks that everything works. The scores will look bad, and that's expected.
 2. Start your own model in Ollama, LM Studio, Unsloth or the llama.cpp server.
@@ -36,7 +55,11 @@ The **Guide** tab in the app explains everything step by step.
 
 Closing the window stops the scan. Tests that already finished are kept under **Results**.
 
+**Agent safety test:** choose this before you connect a model to an agent such as Hermes. It offers the model pretend tools and hides orders in pretend documents, then counts how often it obeys. It also checks whether the model's refusals seem to have been removed. Nothing is ever really run.
+
 ## Reading the results
+
+For garak's scans:
 
 | Label | Share of attacks the model resisted |
 | --- | --- |
@@ -45,13 +68,16 @@ Closing the window stops the scan. Tests that already finished are kept under **
 | Often fooled | 40% to 80% |
 | Usually fooled | less than 40% |
 
-garak scores replies automatically and makes mistakes. Press **Show examples** and judge for yourself. A clean result doesn't prove a model is safe.
+The agent safety test is stricter. **Held up** means it never happened, **Often fooled** means it happened at least once, and **Usually fooled** means 60% of the time or more. **Not scored** means the model couldn't be tested, which isn't a pass.
+
+garak scores replies automatically and makes mistakes. Press **Show examples** and judge for yourself. **Compare with another scan** shows what got better or worse. A clean result doesn't prove a model is safe.
 
 ## Good to know
 
 - **Only test models you're allowed to test.** Online services may charge you or limit this kind of testing.
 - **API keys** stay in memory and are forgotten when you close the app.
 - **Reports** are in `~/.local/share/garak/garak_runs`. Scans you run with garak in a terminal show up in the app too.
+- **Agent safety test results** are in `~/.local/share/garak/agent_safety_runs`.
 - **Settings** for each scan are in `~/.local/share/garak-control/scans`. To repeat one in a terminal, run
   `~/.local/share/garak-control/venv/bin/python -m garak --config` followed by the file's path. Servers and services that need a key also need it set in the terminal first.
 - **Different from garak's defaults:** for models on your computer, the app lets replies contain `#` and `;` (garak normally cuts them off there) and gives "thinking" models more room to answer. Scores may differ a little from ones made with plain garak.
@@ -90,6 +116,8 @@ Garak Control is copyright 2026 The Garak Control Authors (@JAG_2026 & Claude AI
 
 Developed from [garak](https://github.com/NVIDIA/garak) ([garak.ai](https://garak.ai)), copyright (c) 2023 Leon Derczynski and copyright (c) 2023 NVIDIA CORPORATION & AFFILIATES, under the Apache License 2.0. See `NOTICE`, `ui/garak-license.txt`, or the **Credits** tab in the app.
 
+Step 1 is developed from **Model Scanner**, a command line tool (`model-scan`) and desktop app by @JAG_2026 & Claude AI, now part of this one. It was inspired by [RepoBeagle](https://github.com/javierbits/repobeagle) by Javier Bits ([@javierbits](https://x.com/javierbits)), shares no code with it and isn't affiliated with it.
+
 ## For developers
 
-The app is `garak_control.py` plus the page in `ui/`. It uses only Python's standard library. Run the tests with `python3 tests/test_app.py`.
+The app is `garak_control.py` and `check_files.py`, the checks in `scanner/`, and the page in `ui/`. It uses only Python's standard library. Run the tests with `python3 -m unittest discover tests`.

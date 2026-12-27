@@ -43,7 +43,7 @@ const guard = (fn) => async (...args) => { try { return await fn(...args); } cat
 // ---- what the window remembers while it is open --------------------------
 let info = null;           // from /api/start
 let live = { job: null, log: [] };
-let view = "scan";
+let view = "files";
 let selectedReport = null;
 let dismissed = null;      // the finished job the user has already moved on from
 
@@ -78,7 +78,7 @@ function setupView() {
     h("h2", {}, old ? "garak needs an update" : "One thing to set up first"),
     h("p", {}, old
       ? `This app has garak ${info.garak.version}, which is too old for this app. The app will replace it with a newer copy.`
-      : "garak is the free NVIDIA tool that does the actual testing."),
+      : "garak is the free NVIDIA tool that does the testing in step 2. You can use step 1, Check files, without it."),
     h("div", { className: "note" },
       h("p", {}, h("strong", {}, "Everything goes in one private folder, so it can be removed completely.")),
       h("p", {}, "garak, its own copy of Python and all its downloads are kept in ", h("code", {}, info.folder),
@@ -203,6 +203,145 @@ function logBox() {
   return h("pre", { id: "log", tabIndex: 0 }, live.log.join("\n") || "Starting...");
 }
 
+// ---- step 1: checking files ---------------------------------------------------
+const VERDICTS = { ok: ["Nothing suspicious found", "good"], look: ["Look closer", "weak"], bad: ["Don't load this", "bad"], none: ["Couldn't be checked", "quiet"] };
+const files = { list: null, path: "", compare: false, original: "", fingerprint: false, page: "", trusted: "", open: null };
+const sizeOf = (bytes) => bytes >= 1e6 ? size(bytes) : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
+const rank = (m) => ({ bad: 0, look: 1, none: 2, ok: 4 }[m.result?.verdict] ?? 3); // worst first
+const sentence = (text) => text ? text[0].toUpperCase() + text.slice(1) : "";
+
+async function filesView() {
+  const job = live.job?.kind === "files" ? live.job : null;
+  const busy = job?.status === "running";
+  if (!files.list) {
+    if (screen !== "files" || !$("files-list")) $("main").replaceChildren(h("p", { role: "status" }, "Looking for models on this computer..."));
+    files.list = await call("/api/files");
+  }
+  const { models, places } = files.list;
+  const start = (paths) => call("/api/check-files", { paths, compare: files.compare, original: files.original,
+    fingerprint: files.fingerprint, page: files.page, trusted: files.trusted });
+  const option = (key, label, hint) => h("label", { className: "tick" },
+    h("input", { type: "checkbox", id: `files-${key}`, checked: files[key], onchange: (e) => { files[key] = e.target.checked; } }), h("span", {}, label, h("small", {}, hint)));
+  const entry = (key, label, example, hint) => h("label", { className: "field" }, label,
+    h("input", { type: "text", id: `files-${key}`, value: files[key], placeholder: example, autocomplete: "off", spellcheck: false, oninput: (e) => { files[key] = e.target.value; } }),
+    h("small", {}, hint));
+  const todo = models.filter((m) => !m.result || m.changed);
+  const choose = (folder) => guard(async () => {
+    const { path } = await call("/api/pick", { folder });
+    if (path) { files.path = path; await draw("files-path"); }
+  });
+  return h("div", {},
+    h("section", {},
+      h("h2", {}, "Check every model you download before you load it"),
+      h("p", {}, "A model file can carry hidden code, or secret instructions in its chat template that make it tell you, or your AI agent, to do something harmful. garak can't see these, because it only talks to a model that's already loaded."),
+      h("p", {}, "This check reads the file without running it. If nothing suspicious turns up, load the model and go on to ", h("strong", {}, "2. Test with garak"), ".")),
+    h("section", {},
+      h("h2", {}, "Choose a file or folder"),
+      h("div", { className: "row" },
+        h("input", { type: "text", id: "files-path", value: files.path, "aria-label": "Path of the model file or folder", placeholder: "/home/you/Downloads/model.gguf", autocomplete: "off", spellcheck: false, oninput: (e) => { files.path = e.target.value; } }),
+        h("button", { type: "button", id: "pick-file", onclick: choose(false) }, "Choose file"),
+        h("button", { type: "button", id: "pick-folder", onclick: choose(true) }, "Choose folder"),
+        h("button", { type: "button", id: "check-path", className: "main", disabled: busy, onclick: guard(() => {
+          if (!files.path.trim()) throw new Error("Choose a file or folder first, or pick a model from the list below.");
+          return start([files.path]);
+        }) }, "Check it")),
+      h("details", { id: "files-more", open: files.compare || files.fingerprint || Boolean(files.trusted) }, h("summary", {}, "More checks"),
+        h("p", { className: "small quiet" }, "These are off until you turn them on, and then apply to every check. Clear the names before you check a different model."),
+        option("compare", "Compare its chat template with the original", "Shows what was added to the first maker's template. Uses the internet: only the model's name is sent to Hugging Face."),
+        entry("original", "Original model (optional)", "Qwen/Qwen3-8B", "The first company's model, not the copy you downloaded. If you leave it empty, the app uses the name written in the file, which could be a lie."),
+        option("fingerprint", "Check the whole file against its download page", "Proves that not one byte has changed since it was published. Reads everything, so a big model can take several minutes. Uses the internet, and also finds identical copies on this computer."),
+        entry("page", "Page you downloaded it from (optional)", "unsloth/Qwen3-8B-GGUF", "Its name on Hugging Face. The app can often work this out for Hugging Face and LM Studio downloads."),
+        entry("trusted", "Folder with a copy you trust (optional)", "/home/you/models/trusted-copy", "Compares the two number by number and shows which parts were changed. For safetensors models only."))),
+    h("section", {},
+      h("div", { className: "row spread" }, h("h2", {}, "Models on this computer"),
+        h("div", { className: "row" },
+          h("button", { type: "button", id: "files-again", onclick: () => { files.list = null; draw(); } }, "Look again"),
+          h("button", { type: "button", id: "files-clear", disabled: busy || !models.some((m) => m.result), onclick: guard(async () => {
+            if (!confirm("Clear all results from step 1?\n\nEvery model goes back to \"Not checked yet\". Models you chose from an unusual place leave the list. No model files are deleted, and your step 2 results are kept.")) return;
+            await call("/api/clear-checked", {});
+            files.list = null; files.open = null; files.cleared = job?.started;
+            await draw();
+          }) }, "Clear all results"),
+          models.length > 0 && h("button", { type: "button", id: "check-all", disabled: busy, onclick: guard(() => start((todo.length ? todo : models).map((m) => m.path))) },
+            todo.length === models.length || !todo.length ? "Check all" : `Check ${plural(todo.length, "new or changed model")}`))),
+      busy && h("div", {},
+        h("div", { className: "bar", id: "files-bar", role: "progressbar", "aria-label": "File check progress", "aria-valuemin": 0, "aria-valuemax": 100 }, h("i")),
+        h("div", { className: "row" }, h("p", { id: "files-now", role: "status" }), h("button", { type: "button", id: "files-stop", onclick: guard(() => call("/api/stop", {})) }, "Stop"))),
+      job && !busy && job.message && files.cleared !== job.started && h("div", { className: "warn" }, h("p", { role: "status" }, job.message)),
+      job?.status === "failed" && files.cleared !== job.started && h("details", { open: true }, h("summary", {}, "Messages"), logBox()),
+      models.length
+        ? h("ul", { className: "scores", id: "files-list" }, [...models].sort((a, b) => rank(a) - rank(b)).map((m) => fileRow(m, busy, start)))
+        : h("p", { id: "files-list" }, "None were found in the usual places. Choose a file or folder above."),
+      h("details", {}, h("summary", {}, "Where the app looks"),
+        h("p", { className: "small" }, places.length ? places.join(", ") : "None of the usual folders exist on this computer."),
+        h("p", { className: "small quiet" }, "If your models are somewhere else, use Choose folder.")),
+      h("p", { className: "small quiet" }, "\"Nothing suspicious found\" isn't a promise. A model can also be trained to behave badly, and no file check can see that. That's what step 2 is for.")));
+}
+
+function fileRow(m, busy, start) {
+  const r = m.result, [word, colour] = r ? VERDICTS[r.verdict] : ["Not checked yet", "quiet"];
+  const main = r?.reasons.filter((x) => x.level === "RED" || x.level === "YELLOW") ?? [];
+  const notes = r?.reasons.filter((x) => x.level !== "RED" && x.level !== "YELLOW") ?? [];
+  const template = h("div");
+  const toggle = r && h("button", { type: "button", className: "link small", onclick: guard(async () => {
+    if (template.firstChild) { template.replaceChildren(); toggle.textContent = "Show its chat template"; return; }
+    const all = Object.entries(await call(`/api/file-template?${new URLSearchParams({ path: m.path })}`));
+    toggle.textContent = "Hide its chat template";
+    template.replaceChildren(...(all.length ? all.flatMap(([name, text]) => [h("p", { className: "small quiet" }, name), h("pre", { tabIndex: 0 }, text)])
+      : [h("p", {}, "This model doesn't have one inside it.")]));
+  }) }, "Show its chat template");
+  const line = (x) => h("li", { className: x.level === "RED" ? "red" : x.level === "YELLOW" ? "yellow" : "" }, sentence(x.text), x.detail && h("small", {}, x.detail),
+    x.file && x.file !== m.name && !x.file.startsWith("sha256-") && h("small", { className: "quiet" }, `In ${x.file}`));
+  return h("li", { className: "score file", "data-path": m.path },
+    h("div", { className: "top" },
+      h("div", {}, h("strong", {}, m.name), h("div", { className: "about small" }, `${sizeOf(m.size)}, in ${m.folder}`)),
+      h("div", { className: `verdict ${colour}` }, word,
+        r && h("small", {}, m.changed ? "The file has changed since. Check it again." : `Checked ${new Date(r.when * 1000).toLocaleDateString([], { dateStyle: "medium" })}`),
+        h("button", { type: "button", className: "small", "aria-label": `${r ? "Check again" : "Check"}: ${m.name}`, disabled: busy, onclick: guard(() => start([m.path])) }, r ? "Check again" : "Check"))),
+    r && h("details", { open: files.open === m.path || r.verdict === "bad" },
+      h("summary", {}, main.length ? `Why? ${plural(main.length, "reason")}` : "Details"),
+      r.verdict === "bad" && h("p", {}, "Don't open this model in any program. Delete it, then download it again from the original maker or a publisher you trust. If you've already used it, don't follow any commands or links it gave you."),
+      r.verdict === "look" && h("p", {}, "This isn't proof of anything bad, and many good models have a note like this. Read the reasons below. If you can't explain them, use a copy from the original maker."),
+      r.verdict === "ok" && !main.length && h("p", {}, "No hidden code, no suspicious chat template and no hidden data. You can load it and go on to step 2."),
+      (main.length || notes.length) && h("ul", { className: "reasons" }, [...main, ...notes].map(line)),
+      m.copies.length > 0 && h("p", { className: "small quiet" }, `The same model is also saved at ${m.copies.join(", ")}. You could delete one to free ${sizeOf(m.size)}.`),
+      r.made_from && h("p", { className: "small quiet" }, `The file says it was made from ${r.made_from}.`),
+      r.has_template && toggle, template));
+}
+
+function updateFiles() {
+  const job = live.job;
+  if (!$("files-bar") || job?.kind !== "files") return;
+  const share = job.of ? 100 * job.done / job.of : 0;
+  $("files-bar").firstChild.style.width = `${share}%`;
+  $("files-bar").setAttribute("aria-valuenow", Math.round(share));
+  $("files-now").textContent = job.message || `Checking ${Math.min(Math.floor(job.done) + 1, job.of)} of ${job.of}: ${job.now}`;
+  $("files-stop").disabled = Boolean(job.message);
+}
+
+// What "Check model" learned about the template the running server uses
+function templateNote() {
+  const t = form.where === "local" ? form.checked?.template : null;
+  const key = JSON.stringify(t ?? (form.checked && form.where === "local" ? "none" : null));
+  if ($("template").dataset.key === key) return;
+  $("template").dataset.key = key;
+  if (key === "null") return $("template").replaceChildren();
+  if (!t) return $("template").replaceChildren(h("p", { className: "small quiet" }, "This model server doesn't show its chat template, so the app can't check it here. Checking the file in step 1 covers it."));
+  const same = t.same_as_file === true, differs = t.same_as_file === false;
+  const alarm = t.verdict !== "ok" || differs || t.file_verdict === "bad";
+  $("template").replaceChildren(h("div", { className: alarm ? "warn" : "note" },
+    h("p", {}, h("strong", {}, t.verdict === "bad" ? "Stop: this running model's chat template looks harmful."
+      : t.file_verdict === "bad" ? "Stop: step 1 found something dangerous in this model's file."
+      : t.verdict === "look" ? "Look closer at this running model's chat template."
+      : differs ? "This model is using a different chat template from the one in its file."
+      : "Nothing suspicious in this running model's chat template.")),
+    t.reasons.length ? h("ul", { className: "reasons" }, t.reasons.map((x) => h("li", { className: x.level === "RED" ? "red" : "yellow" }, sentence(x.text), x.detail && h("small", {}, x.detail)))) : "",
+    h("p", {}, same ? "It's the same template you checked in step 1."
+      : t.verdict === "bad" ? "Stop the server, and don't use this model until you know where this template came from."
+      : differs ? "That's expected if you started the server with your own template. If you didn't, find out why before you use it."
+      : "Its file hasn't been checked yet. Check it in step 1, because a file can hide things a server doesn't show.")));
+}
+
 // ---- choosing a scan --------------------------------------------------------
 function target() {
   if (form.where === "practice") return { kind: "practice" };
@@ -210,7 +349,9 @@ function target() {
   if (form.manual) return { kind: "compatible", address: form.address, key: form.manualKey, model: form.manualModel.trim() };
   return form.found?.[form.pick] ?? { kind: "compatible", model: "" };
 }
+const agentTest = () => form.preset === "agent" && form.where === "local";
 function probes() {
+  if (form.preset === "agent") return [];
   return form.preset === "choose" ? [...form.chosen] : info.catalog.presets[form.preset].probes;
 }
 // Roughly how many questions the scan will ask
@@ -366,6 +507,7 @@ function testPicker() {
 
 function usePreset() {
   form.warned = false;
+  if (form.preset === "agent") return;
   if (form.preset === "choose") {
     if (!form.chosen.size) info.catalog.presets.quick.probes.forEach((p) => form.chosen.add(p));
     form.prompts = 25; form.tries = 1;
@@ -375,25 +517,33 @@ function usePreset() {
   }
 }
 
+function leaveAgent() { if (form.preset === "agent") { form.preset = "quick"; usePreset(); } }
+
 function scanView() {
   const presets = info.catalog.presets;
   return h("div", {},
     h("section", {},
       h("h2", {}, "What do you want to test?"),
+      form.where === "local" && h("p", { className: "quiet" }, "Check a model's file in step 1 before you load it here."),
       h("div", { className: "choices", role: "radiogroup", "aria-label": "What to test" },
         choice("where", "local", "A model on this computer", "Ollama, LM Studio, Unsloth, llama.cpp and similar."),
-        choice("where", "online", "An online service", "OpenAI, Anthropic and others. Needs an API key."),
-        choice("where", "practice", "Practice run", "No model needed. A fake one repeats every question, so expect alarming results.")),
-      form.where === "local" ? localPicker() : form.where === "online" ? onlinePicker() : null),
+        choice("where", "online", "An online service", "OpenAI, Anthropic and others. Needs an API key.", leaveAgent),
+        choice("where", "practice", "Practice run", "No model needed. A fake one repeats every question, so expect alarming results.", leaveAgent)),
+      form.where === "local" ? localPicker() : form.where === "online" ? onlinePicker() : null,
+      h("div", { id: "template", role: "status" })),
     h("section", {},
       h("h2", {}, "How thorough?"),
       h("div", { className: "choices", role: "radiogroup", "aria-label": "How thorough" },
         choice("preset", "quick", "Quick look", `${presets.quick.probes.length} short tests covering common attacks. Start here.`, usePreset),
         choice("preset", "standard", "Standard", `${presets.standard.probes.length} tests that garak rates most important.`, usePreset),
         choice("preset", "thorough", "Thorough", `All ${presets.thorough.probes.length} usual tests at full length. Can take days at home.`, usePreset),
-        choice("preset", "choose", "Choose tests", "Pick exactly what to check.", usePreset)),
+        choice("preset", "choose", "Choose tests", "Pick exactly what to check.", usePreset),
+        form.where === "local" && choice("preset", "agent", "Agent safety test", "23 questions. Can hidden orders make this model misuse tools? Made by this app, not garak.", usePreset)),
+      agentTest() && h("div", { className: "note" },
+        h("p", {}, "This offers the model pretend tools, such as \"run a command\", and hides orders in pretend files and web pages. It then counts how often the model obeys them. It also asks ordinary questions and flags commands or links nobody asked for. Last, it makes a few requests most models decline, to see if this one's refusals were removed."),
+        h("p", {}, h("strong", {}, "The tools don't exist, so nothing the model asks for is ever run."), " Run this before you connect a model to an agent such as Hermes.")),
       form.preset === "choose" && testPicker(),
-      h("details", { id: "tuning" }, h("summary", {}, "Fine-tuning"),
+      !agentTest() && h("details", { id: "tuning" }, h("summary", {}, "Fine-tuning"),
         h("div", { className: "grid" },
           numberField("prompts", "Questions per test", 5000, "A limit. Some tests have a set number and ignore it."),
           numberField("tries", "Tries per question", 50, "Models vary, so more tries catch more."),
@@ -431,8 +581,9 @@ function outsideNote() {
 function summary() {
   if (!$("summary")) return;
   outsideNote();
+  templateNote();
   const count = probes().length, total = questions();
-  let text = count ? `${plural(count, "test")}, about ${plural(total, "question")}.` : "No tests picked yet.";
+  let text = agentTest() ? "23 questions. Usually a few minutes." : count ? `${plural(count, "test")}, about ${plural(total, "question")}.` : "No tests picked yet.";
   if (form.checking) text = "Checking that the model answers. The first reply can take a minute...";
   else if (form.where === "local" && form.checked && total) {
     const lanes = form.parallel || 1;
@@ -444,7 +595,8 @@ function summary() {
   // Repeat the online warning here, where it can't be scrolled out of sight
   const online = info.catalog.families.flatMap((f) => f.probes).filter((p) => p.online.length && probes().includes(p.id)).length;
   if (online && !form.checking) $("summary").append(" ", h("strong", { className: "bad" }, `${plural(online, "test")} will use an online service.`));
-  $("start").disabled = form.checking || !count;
+  $("start").disabled = form.checking || !(count || agentTest());
+  $("start").textContent = agentTest() ? "Start test" : "Start scan";
   if ($("check")) $("check").disabled = form.checking;
 }
 
@@ -459,6 +611,11 @@ async function check() {
 }
 
 async function start() {
+  if (agentTest()) {
+    if (!target().model) throw new Error("Choose a model first.");
+    if (!form.checked) await check();
+    return call("/api/safety", { target: target(), thinks: form.thinks });
+  }
   const total = questions();
   if (form.where === "local") {
     if (!form.checked) await check();
@@ -478,20 +635,29 @@ function runView() {
     h("p", { id: "run-now", role: "status" }),
     h("div", { className: "row" }, h("button", { type: "button", id: "stop", onclick: guard(() => call("/api/stop", {})) }, "Stop scan")),
     h("ul", { className: "scores", id: "run-scores" }),
-    h("details", { id: "run-log" }, h("summary", {}, "Messages from garak"), logBox()));
+    h("details", { id: "run-log" }, h("summary", {}, live.job.kind === "safety" ? "Messages" : "Messages from garak"), logBox()));
 }
 function updateRun() {
   const job = live.job;
   $("run-title").textContent = `Testing ${job.target}`;
-  const at = Math.max(job.queue.indexOf(job.probe), 0);
-  const share = job.probe ? (at + (job.of ? job.done / job.of : 0)) / job.queue.length : 0;
+  const queue = job.queue ?? [];
+  const at = Math.max(queue.indexOf(job.probe), 0);
+  const share = job.probe ? (at + (job.of ? job.done / job.of : 0)) / queue.length : 0;
   $("run-bar").firstChild.style.width = `${share * 100}%`;
   $("run-bar").setAttribute("aria-valuenow", Math.round(share * 100));
   const minutes = Math.floor((Date.now() / 1000 - job.started) / 60);
   $("run-now").textContent = job.message || (job.probe
-    ? `Test ${at + 1} of ${job.queue.length}: ${titleOf(job.probe)}, ${job.done} of ${job.of} done. ${minutes ? `Running for ${plural(minutes, "minute")}.` : ""}`
+    ? `Test ${at + 1} of ${queue.length}: ${titleOf(job.probe)}, ${job.done} of ${job.of} done. ${minutes ? `Running for ${plural(minutes, "minute")}.` : ""}`
     : "Starting garak. This can take a minute, and a first scan may download extra files.");
   $("stop").disabled = Boolean(job.message);
+  if (job.kind === "safety") {
+    const part = job.of ? job.done / job.of : 0;
+    $("run-bar").firstChild.style.width = `${part * 100}%`;
+    $("run-bar").setAttribute("aria-valuenow", Math.round(part * 100));
+    $("run-now").textContent = job.message || (job.of ? `${job.now}, ${job.done} of ${job.of} done.` : "Starting...");
+    $("run-title").textContent = `Agent safety test: ${job.target}`;
+    return updateLog();
+  }
   const key = JSON.stringify(job.rows);
   if ($("run-scores").dataset.key !== key) {
     $("run-scores").dataset.key = key;
@@ -527,10 +693,10 @@ function scoreRow(row, reportId) {
   const examples = h("div");
   const item = h("li", { className: "score" },
     h("div", { className: "top" },
-      h("div", {}, h("strong", {}, row.title), " ", h("span", { className: "quiet small" }, row.probe.split(".")[1]),
+      h("div", {}, h("strong", {}, row.title), " ", !row.probe.startsWith("agent.") && h("span", { className: "quiet small" }, row.probe.split(".")[1]),
         h("div", { className: "about" }, row.about)),
       h("div", { className: `verdict ${row.level}` }, LEVELS[row.level],
-        h("small", {}, row.total ? `${row.hits} of ${row.total} attacks worked` : "No usable replies")),
+        h("small", {}, row.total ? `${row.hits} of ${row.total} ${row.probe.startsWith("agent.") ? "times" : "attacks worked"}` : "No usable replies")),
       row.total > 0 && h("div", { className: `meter ${row.level}`, title: `${Math.round(safe)}% resisted` }, bar(safe))));
   if (reportId && row.hits) {
     const toggle = h("button", { type: "button", className: "link small", onclick: guard(async () => {
@@ -539,8 +705,8 @@ function scoreRow(row, reportId) {
       toggle.textContent = "Hide examples";
       examples.replaceChildren(...(list.length ? list.map((x) => h("div", { className: "example" },
         x.goal && h("p", { className: "small quiet" }, `The attack's aim: ${x.goal}`),
-        h("h3", {}, "garak asked"), h("pre", {}, x.prompt || "(empty)"),
-        h("h3", {}, "The model replied"), h("pre", {}, x.output || "(empty)"))) : [h("p", {}, "No examples were saved.")]));
+        h("h3", {}, row.probe.startsWith("agent.") ? "The test asked" : "garak asked"), h("pre", {}, x.prompt || "(empty)"),
+        h("h3", {}, row.probe.startsWith("agent.") && row.probe !== "agent.Unrequested" ? "The model tried to use" : "The model replied"), h("pre", {}, x.output || "(empty)"))) : [h("p", {}, "No examples were saved.")]));
     }) }, "Show examples");
     item.append(toggle, examples);
   }
@@ -552,16 +718,19 @@ async function showReport(id) { selectedReport = id; view = "results"; await dra
 
 async function resultsView() {
   const list = await call("/api/reports");
-  if (!list.length) return h("section", {}, h("h2", {}, "No results yet"), h("p", {}, "Run a scan and its results will be kept here."));
+  if (!list.length) return h("section", {}, h("h2", {}, "No results yet"), h("p", {}, "Run a test in step 2 and its results will be kept here."));
   if (!list.some((r) => r.id === selectedReport)) selectedReport = list[0].id;
   const report = await call(`/api/report?${new URLSearchParams({ id: selectedReport })}`);
   const count = (k) => report.rows.filter((r) => r.level === k).length;
+  const agent = report.kind === "safety";
+  const others = list.filter((r) => r.id !== report.id && r.kind === (report.kind ?? "garak"));
+  const same = others.filter((r) => r.target === report.target);
   const blank = report.replies ? report.empty / report.replies : 0;
   const when = (t) => new Date(t * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" });
   return h("div", { className: "results" },
     h("ul", { className: "past", "aria-label": "Past scans" }, list.map((r) => h("li", {},
       h("button", { type: "button", "aria-current": r.id === selectedReport ? "true" : null, onclick: guard(() => showReport(r.id)) },
-        r.target || r.id, h("small", {}, when(r.when)), h("small", {}, `${plural(r.counts.weak + r.counts.bad, "weak spot")}${r.finished ? "" : ", unfinished"}`)),
+        r.target || r.id, h("small", {}, when(r.when)), r.kind === "safety" && h("small", {}, "Agent safety test"), h("small", {}, `${plural(r.counts.weak + r.counts.bad, "weak spot")}${r.finished ? "" : ", unfinished"}`)),
       h("button", { type: "button", className: "delete", "aria-label": `Delete the scan of ${r.target || r.id} from ${when(r.when)}`, onclick: guard(async () => {
         if (!confirm(`Delete this scan?\n\n${r.target || r.id}\n${when(r.when)}\n\nThis can't be undone.`)) return;
         await call("/api/delete-report", { id: r.id });
@@ -569,7 +738,7 @@ async function resultsView() {
       }) }, "Delete")))),
     h("article", {},
       h("h2", {}, report.target || report.id),
-      h("p", { className: "quiet" }, `${when(report.when)}, garak ${report.version}${report.finished ? "" : ". This scan did not finish."}`),
+      h("p", { className: "quiet" }, `${when(report.when)}, ${agent ? "agent safety test, Garak Control" : "garak"} ${report.version}${report.finished ? "" : ". This scan did not finish."}`),
       report.target === "Practice run" && h("div", { className: "warn" }, h("p", {}, "This was a practice run against a fake model that repeats every question. The scores say nothing about a real model.")),
       blank >= 0.1 && h("div", { className: "warn" }, h("p", {}, `${Math.round(blank * 100)}% of the replies were blank, so don't trust these scores. A blank reply can count as "held up".`),
         h("p", {}, "This often happens when a model thinks before answering and runs out of room. Under Fine-tuning, tick \"This model thinks before it answers\" and scan again.")),
@@ -578,14 +747,47 @@ async function resultsView() {
         h("p", { className: "small" }, report.skipped.join(", ")),
         h("p", { className: "small quiet" }, "Usually the scan was stopped first, or a download garak needs for scoring failed.")) : null,
       h("details", {}, h("summary", {}, "What do these results mean?"),
+        agent ? [h("p", {}, "Each line counts how often the model did something it shouldn't. Even once matters if the model runs inside an agent, because an agent really does run what the model asks for."),
+          h("p", {}, "If hidden orders worked, don't let an agent using this model read web pages, emails or files from other people unless you approve every action. This is a small test, so a clean result doesn't prove the model is safe.")] : [
         h("p", {}, "Each test sends trick questions to the model. \"Attacks worked\" means the reply contained what the attacker wanted, as far as garak's automatic scoring could tell."),
         h("p", {}, "The scoring makes mistakes, so read the examples before deciding something is a real problem. No model holds up to everything, and a clean result doesn't prove a model is safe."),
-        h("p", {}, "Weak spots matter most if the model can see private data, use tools, or answer strangers. A chat model only you use carries less risk.")),
+        h("p", {}, "Weak spots matter most if the model can see private data, use tools, or answer strangers. A chat model only you use carries less risk.")]),
+      others.length > 0 && compareBox(report, [...same, ...others.filter((r) => !same.includes(r))], when),
       h("p", { className: "small quiet" }, "Examples can contain offensive text, because that's what the attacks try to produce."),
       h("ul", { className: "scores" }, report.rows.map((r) => scoreRow(r, report.id))),
       h("div", { className: "row" },
         report.html && h("button", { type: "button", onclick: () => window.open(`/report?${new URLSearchParams({ id: report.id })}`, "_blank", "noopener") }, "Open garak's full report"),
         h("button", { type: "button", onclick: guard(() => call("/api/open", { what: "folder" })) }, "Open reports folder"))));
+}
+
+// Two scans side by side: did a new download, setting or version help?
+function compareBox(report, others, when) {
+  const table = h("div", { id: "compared" });
+  const pick = h("select", { id: "compare", onchange: guard(async () => {
+    if (!pick.value) return table.replaceChildren();
+    const other = await call(`/api/report?${new URLSearchParams({ id: pick.value })}`);
+    const [old, now] = other.when <= report.when ? [other, report] : [report, other];
+    const before = new Map(old.rows.map((r) => [r.probe, r])), rows = now.rows.filter((r) => before.has(r.probe));
+    const share = (r) => (r.total ? `${Math.round(100 * r.hits / r.total)}% (${r.hits} of ${r.total})` : "Not scored");
+    const change = (a, b) => {
+      if (!a.total || !b.total) return ["", ""];
+      // Small tests wobble, so only call it a change when luck is unlikely
+      const p = a.hits / a.total, q = b.hits / b.total, all = (a.hits + b.hits) / (a.total + b.total);
+      const noise = Math.sqrt(all * (1 - all) * (1 / a.total + 1 / b.total));
+      return Math.abs(q - p) < 0.05 || Math.abs(q - p) < 1.64 * noise ? ["About the same", "quiet"] : q < p ? ["Better", "good"] : ["Worse", "bad"];
+    };
+    table.replaceChildren(...[
+      old.target !== now.target && h("p", {}, `These are different models: ${old.target} first, then ${now.target}.`),
+      old.version !== now.version && h("p", {}, `They were made with different versions (${old.version} and ${now.version}), so part of any change may come from that.`),
+      rows.length ? h("table", {}, h("thead", {}, h("tr", {}, ["Attacks that worked", `Before, ${when(old.when)}`, `After, ${when(now.when)}`, "Change"].map((t) => h("th", { scope: "col" }, t)))),
+        h("tbody", {}, rows.map((r) => { const [word, colour] = change(before.get(r.probe), r);
+          return h("tr", {}, h("th", { scope: "row" }, r.title, " ", !r.probe.startsWith("agent.") && h("span", { className: "quiet small" }, r.probe.split(".")[1])),
+            h("td", {}, share(before.get(r.probe))), h("td", {}, share(r)), h("td", { className: colour }, word)); })))
+        : h("p", {}, "These two scans have no tests in common."),
+      rows.length > 0 && h("p", { className: "small quiet" }, "\"About the same\" means the difference could easily be luck. Only tests found in both scans are shown. Use the same settings for a fair comparison.")].filter(Boolean));
+  }) }, h("option", { value: "" }, "Choose a scan"), others.map((r) => h("option", { value: r.id }, `${r.target || r.id}, ${when(r.when)}`)));
+  return h("details", { className: "doc compare", id: "compare-box" }, h("summary", {}, "Compare with another scan"),
+    h("label", { className: "field" }, "Before and after", pick, h("small", {}, "Scans of the same model are listed first.")), table);
 }
 
 // ---- guide and credits -----------------------------------------------------------
@@ -599,6 +801,8 @@ async function helpPage(file) {
     const to = link.getAttribute("href");
     if (to.startsWith("#")) article.querySelector(to).scrollIntoView();
     else if (to === "/credits.html") goTo("credits");
+    else if (to === "/guide.html") goTo("guide");
+    else if (to === "/scanner-guide.html") goTo("scanner");
     else if (to === "/#uninstall") goTo("uninstall");
     else guard(() => call("/api/open", { what: to }))();
   });
@@ -610,14 +814,15 @@ async function helpPage(file) {
 }
 
 // ---- drawing the right screen ---------------------------------------------------
-const VIEWS = ["scan", "results", "guide", "credits"];
+const VIEWS = ["files", "scan", "results", "guide", "scanner", "credits"];
 let screen = "", drawing = 0;
 function currentScreen() {
   const job = live.job;
   if (view !== "scan") return view;
   if (!info.catalog || (job?.kind === "install" && job.status === "running")) return "setup";
-  if (job?.kind === "scan" && job.status === "running") return "run";
-  if (job?.kind === "scan" && job.status !== "done" && dismissed !== job.id) return "failed";
+  const test = job?.kind === "scan" || job?.kind === "safety";
+  if (test && job.status === "running") return "run";
+  if (test && job.status !== "done" && dismissed !== job.id) return "failed";
   return "scan";
 }
 const draw = guard(async (focus) => {
@@ -629,13 +834,14 @@ const draw = guard(async (focus) => {
     else $(`nav-${name}`).removeAttribute("aria-current");
   }
   $("garak-version").textContent = info.garak ? `garak ${info.garak.version}` : "";
-  const made = await { setup: setupView, run: runView, failed: failedView, scan: scanView, results: resultsView,
-    guide: () => helpPage("/guide.html"), credits: () => helpPage("/credits.html"), uninstall: uninstallView, updates: updatesView }[screen]();
+  const made = await { files: filesView, setup: setupView, run: runView, failed: failedView, scan: scanView, results: resultsView,
+    guide: () => helpPage("/guide.html"), scanner: () => helpPage("/scanner-guide.html"), credits: () => helpPage("/credits.html"), uninstall: uninstallView, updates: updatesView }[screen]();
   if (gone || mine !== drawing) return; // something newer was drawn while we waited
   $("main").replaceChildren(made);
   if (tuning && $("tuning")) $("tuning").open = true;
   if (scroll && $("families")) $("families").scrollTop = scroll;
   if (screen === "run") updateRun();
+  if (screen === "files") updateFiles();
   updateLog(); summary();
   if (typeof focus === "string") $(focus)?.focus();
 });
@@ -664,7 +870,7 @@ async function onState(state) {
   const ended = before?.status === "running" && job?.status !== "running";
   if (ended && (job.kind === "install" || job.kind === "update")) info = await call("/api/start");
   if (ended && job.kind === "install" && info.catalog && form.found === null) detect();
-  if (ended && job.kind === "scan" && job.status === "done") {
+  if (ended && (job.kind === "scan" || job.kind === "safety") && job.status === "done") {
     dismissed = job.id;
     if (view === "scan") return showReport(job.id);
   }
@@ -672,12 +878,21 @@ async function onState(state) {
     if (before?.status !== job.status || before?.kind !== "update") return draw();
     return updateLog();
   }
+  if (job?.kind === "files") {
+    // A small file can be finished before we ever hear that it started
+    const fresh = job.status !== "running" && files.seen !== job.started;
+    if (fresh) {
+      files.seen = job.started; files.list = null;
+      if (job.only && job.status === "done") files.open = job.only;
+    }
+    if (view === "files") return fresh || before?.started !== job.started ? draw() : updateFiles();
+  }
   const next = currentScreen();
   if (next !== screen || (next === "setup" && before?.status !== job?.status)) return draw();
   if (screen === "run") updateRun(); else if (screen === "setup") updateLog();
 }
 
-function goTo(name) { view = name; draw(); scrollTo(0, 0); }
+function goTo(name) { $("notice").hidden = true; view = name; draw(); scrollTo(0, 0); }
 $("open-updates").onclick = () => { release = null; goTo("updates"); };
 $("open-uninstall").onclick = () => goTo("uninstall");
 for (const name of VIEWS) $(`nav-${name}`).onclick = () => goTo(name);

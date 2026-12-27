@@ -1,0 +1,412 @@
+<!doctype html>
+<!-- Copyright 2026 The Garak Control Authors
+     SPDX-License-Identifier: Apache-2.0 -->
+<html lang="en">
+<head><meta charset="utf-8"><title>Model Scanner guide</title><link rel="stylesheet" href="/style.css"></head>
+<body><article class="doc">
+<h2>Model Scanner: a beginner's guide</h2>
+<p>What AI model files are, the two very different ways one can hurt you, and what each check in step 1 actually does. No prior knowledge assumed. This is Model Scanner's original guide, updated for Garak Control.</p>
+
+<div class="toc">
+  <h3>Contents</h3>
+  <ol>
+    <li><a href="#what">What is a model file, really?</a></li>
+    <li><a href="#formats">The formats you'll meet</a></li>
+    <li><a href="#two-dangers">The two dangers</a></li>
+    <li><a href="#danger-code">Danger one: files that run code</a></li>
+    <li><a href="#danger-weights">Danger two: the wrong model</a></li>
+    <li><a href="#checks">What each check does</a></li>
+    <li><a href="#reading">Reading your results</a></li>
+    <li><a href="#recipes">Everyday recipes</a></li>
+    <li><a href="#limits">What this app cannot do</a></li>
+    <li><a href="#glossary">Glossary</a></li>
+  </ol>
+</div>
+
+<h2 id="what">1. What is a model file, really?</h2>
+
+<p>When you download an AI model, you are not downloading a program. You are downloading
+a very large table of numbers.</p>
+
+<p>Those numbers are called <strong>weights</strong>. A model is a fixed arrangement of
+simple arithmetic — multiply, add, repeat — and the weights are the numbers it multiplies
+by. Training is the process of nudging billions of those numbers until the arithmetic
+produces useful text. A 7-billion-parameter model is literally 7 billion numbers.</p>
+
+<p>Running a model means a separate program on your computer (llama.cpp, Ollama, LM Studio,
+PyTorch) reads those numbers and does the arithmetic. The model file is the sheet music;
+the program is the orchestra.</p>
+
+<div class="key">
+  <p>Hold on to this idea, because the rest of the guide depends on it: <span class="label">a
+  model file is data, and a model's behaviour lives entirely in its numbers.</span> Change
+  the numbers and you change the behaviour, without adding a single line of code.</p>
+</div>
+
+<h2 id="formats">2. The formats you'll meet</h2>
+
+<table>
+  <tr><th>Extension</th><th>What it is</th><th>Can it run code?</th></tr>
+  <tr>
+    <td><code>.safetensors</code></td>
+    <td>The modern, safe format. A short description of the tensors, then the raw numbers.</td>
+    <td class="good">No. By design.</td>
+  </tr>
+  <tr>
+    <td><code>.gguf</code></td>
+    <td>The format llama.cpp, Ollama and LM Studio use. Numbers plus settings, in one file.</td>
+    <td class="weak">Not the numbers, but its chat template can misbehave (see below).</td>
+  </tr>
+  <tr>
+    <td><code>.bin</code> <code>.pt</code> <code>.pth</code> <code>.ckpt</code></td>
+    <td>Older PyTorch files, stored in Python's <em>pickle</em> format.</td>
+    <td class="bad">Yes. This is the dangerous one.</td>
+  </tr>
+  <tr>
+    <td><code>.npy</code> <code>.npz</code> <code>.h5</code> <code>.keras</code></td>
+    <td>NumPy and Keras files.</td>
+    <td class="weak">Sometimes, through object arrays or Lambda layers.</td>
+  </tr>
+</table>
+
+<p>A downloaded model is often a <em>folder</em> rather than one file: the weights, a
+<code>config.json</code> describing the shape of the model, tokenizer files that turn text
+into numbers, and a README. Model Scanner looks at the whole folder, because some problems
+live in the small files rather than the big one.</p>
+
+<div class="note">
+  <p><span class="label">Rule of thumb.</span> When a model offers both
+  <code>.safetensors</code> and <code>.bin</code>, take the <code>.safetensors</code> every
+  time. Same model, same numbers, none of the risk.</p>
+</div>
+
+<h2 id="two-dangers">3. The two dangers</h2>
+
+<p>Almost every scanner you'll find online checks for the first of these. The second is
+newer, less understood, and increasingly the one that matters.</p>
+
+<table>
+  <tr><th></th><th>Danger one: code</th><th>Danger two: the wrong model</th></tr>
+  <tr>
+    <td><strong>What happens</strong></td>
+    <td>Loading the file runs commands on your computer.</td>
+    <td>The model loads perfectly and behaves differently than you expect.</td>
+  </tr>
+  <tr>
+    <td><strong>What's at risk</strong></td>
+    <td>Your files, passwords, SSH keys, network.</td>
+    <td>Your judgement. You trust output from something that was quietly altered.</td>
+  </tr>
+  <tr>
+    <td><strong>Caught by</strong></td>
+    <td>Reading the file's structure.</td>
+    <td>Comparing fingerprints, spotting add-ons, testing behaviour.</td>
+  </tr>
+</table>
+
+<h2 id="danger-code">4. Danger one: files that run code</h2>
+
+<h3>Pickle files</h3>
+
+<p>Python has a built-in way to save data to disk called <em>pickle</em>. Here is the
+problem: a pickle file is not a passive lump of data. It is a <strong>list of instructions</strong>
+that Python carries out while loading. Most instructions are innocent — "make a list",
+"build a tensor". But one of them is "call this function", and nothing stops that function
+being <code>os.system</code>, which runs any shell command.</p>
+
+<p>So a <code>.bin</code> file can contain, alongside the real weights, an instruction that
+says "before you finish loading, email my SSH keys to this address". You would see a model
+load normally. This is not theoretical; poisoned models have been found on public model
+hubs.</p>
+
+<p>Model Scanner reads pickle files with a tool called a <em>disassembler</em>. It lists the
+instructions without carrying any of them out — like reading a recipe rather than cooking
+it — and flags any that reach for the operating system, the network, or Python's
+code-execution functions.</p>
+
+<div class="warn">
+  <p><span class="label">Never load a pickle file the scanner flags as RED.</span> Opening
+  it is the attack. There is no safe way to peek inside with
+  <code>torch.load()</code> first.</p>
+</div>
+
+<h3>Chat templates</h3>
+
+<p>A model needs your messages formatted a particular way: a marker for where the system
+prompt goes, one for your turn, one for the model's. That formatting is described by a
+<strong>chat template</strong>, a small program written in a language called Jinja, stored
+inside <code>tokenizer_config.json</code> or in the GGUF file's settings.</p>
+
+<p>Two things can go wrong. A template can be written to escape its sandbox and run real
+Python. Or — quieter, and harder to notice — it can silently insert text into every single
+conversation you have, such as an instruction telling the model to ignore its own rules.
+You would never see it, because you only see what you typed.</p>
+
+<p>This is no longer just a theory. In late 2026, researchers found models on Hugging Face
+whose templates told people, or their AI agents, to run harmful commands. Some did it only
+when your message contained certain words, so the model seemed normal the rest of the time.</p>
+
+<p>Model Scanner reads the template without running it, and looks for commands, risky links,
+hidden orders, secret trigger words, invisible characters and scrambled text. A very subtle
+change, such as one bland sentence, can still slip through. For that, turn on
+<strong>Compare its chat template with the original</strong>, under <strong>More checks</strong>, which shows you exactly what was added to
+the model maker's own version.</p>
+
+<h3>Data hidden at the end of a file</h3>
+
+<p>Programs that load GGUF models stop reading where the model ends. Attackers have hidden
+whole programs after that point, then used a poisoned template to get someone to unpack them.
+Model Scanner checks that nothing is there except empty padding.</p>
+
+<h3>Custom code in the folder</h3>
+
+<p>Some models genuinely need custom Python to run, and ship <code>.py</code> files
+alongside the weights. Loading them requires <code>trust_remote_code=True</code>. That
+setting means exactly what it says: that code runs with all your permissions. Model Scanner
+flags when a model asks for this and scans the bundled scripts for shell commands, network
+calls and hidden base64 blobs.</p>
+
+<h2 id="danger-weights">5. Danger two: the wrong model</h2>
+
+<p>This is the subtler half, and the reason this app has checks most scanners don't.</p>
+
+<h3>Abliteration</h3>
+
+<p>When a well-trained assistant model decides to decline a request, that decision shows up
+inside the model as a single <em>direction</em> — think of one dial among billions. In 2024
+researchers showed you can find that dial and cancel it out. The model keeps all its
+knowledge; it just stops saying no. The technique is called <strong>abliteration</strong>.</p>
+
+<p>Here is what makes it a scanning problem rather than a curiosity:</p>
+
+<ul>
+  <li>It contains <strong>no code</strong>, so a code scan finds nothing wrong.</li>
+  <li>It can touch as little as <strong>one layer</strong> out of hundreds.</li>
+  <li>The edit itself can be a <strong>few kilobytes</strong> — small enough to fit in a QR
+      code, as one researcher demonstrated by printing one.</li>
+</ul>
+
+<p>Plenty of people run abliterated models deliberately and that is their business. The
+danger is downloading one <em>without knowing</em>, under a name that looks official.</p>
+
+<h3>Add-ons: LoRA adapters, steering vectors, control vectors</h3>
+
+<p>You don't even have to edit the model. You can leave it untouched and load a small extra
+file alongside it:</p>
+
+<ul>
+  <li><strong>LoRA adapter</strong> — a trained add-on, usually a few megabytes. This is how
+      most fine-tuning is shared, and it is completely normal and useful.</li>
+  <li><strong>Steering or control vector</strong> — often just a few kilobytes. One
+      direction per layer that nudges the model's willingness or tone.</li>
+  <li><strong>Refusal-direction patch</strong> — abliteration packaged as a loadable file.</li>
+</ul>
+
+<div class="key">
+  <p><span class="label">Why these slip past everything.</span> They contain no code, so a
+  code scan is clean. They leave the model's own files untouched, so a fingerprint check of
+  the model <em>passes</em>. Nothing is wrong with any file — yet the system as a whole
+  behaves differently. The only defence is to notice the add-on is there.</p>
+</div>
+
+<h3>Fingerprints (hashes)</h3>
+
+<p>A <strong>hash</strong> is a fingerprint of a file: feed in any number of bytes, get back
+64 hexadecimal characters. Change one single byte anywhere in a 258 GB file and the
+fingerprint changes completely and unpredictably. You cannot work backwards from a
+fingerprint to a file, and you cannot craft a different file with the same one.</p>
+
+<p>That makes it the strongest check available. If your copy's fingerprint matches the one
+the publisher released, your copy is the publisher's file, exactly, byte for byte. If it
+doesn't match, <em>something</em> changed — maybe innocently, maybe not, but you now know to
+ask.</p>
+
+<h2 id="checks">6. What each check does</h2>
+
+<p>The first seven always run in the <strong>1. Check files</strong> tab. They are fast, because they read a file's
+<em>header</em> — a short description at the front — rather than the whole thing. The rest
+read everything, or need something extra from you.</p>
+
+<h3>Fast checks (always on)</h3>
+
+<table>
+  <tr><th>Check</th><th>Question it answers</th></tr>
+  <tr><td>Pickle / PyTorch files</td><td>Does loading this run commands on my computer?</td></tr>
+  <tr><td>Safetensors files</td><td>Is this file complete and internally consistent?</td></tr>
+  <tr><td>GGUF files</td><td>Same, for llama.cpp and Ollama files. Is it truncated, disguised, or hiding extra data?</td></tr>
+  <tr><td>Chat templates</td><td>Does the template run code, add hidden orders, or watch for secret trigger words?</td></tr>
+  <tr><td>Model folders</td><td>Does this model want <code>trust_remote_code</code>? Is there suspicious Python here?</td></tr>
+  <tr><td>Other formats &amp; leftovers</td><td>NumPy object arrays, Keras Lambda layers, stray executables, half-finished downloads.</td></tr>
+  <tr><td><strong>Behaviour add-ons</strong></td><td><strong>Is there a LoRA, steering vector or refusal patch here that changes what the model will say?</strong></td></tr>
+</table>
+
+<h3>Slower checks (under <strong>More checks</strong>)</h3>
+
+<h4>Compare its chat template with the original</h4>
+
+<p>Asks Hugging Face for the original maker's chat template and shows what is different in
+yours. Only the model's name is sent. A difference isn't proof of an attack, because publishers
+often fix templates, so read what was added. The file itself says which model it was made from,
+and that could be a lie, so check that the name is right.</p>
+
+<h4>Check the whole file against its download page</h4>
+
+<p>Computes each file's fingerprint and compares it with the publisher's. Catches
+<em>any</em> change, including ones containing no code. It needs to know where the model came
+from, which it gets from Hugging Face over the internet, or from a <code>SHA256SUMS</code>
+file in the folder, which works with no internet at all.</p>
+
+<pre><code>garak-control scan ~/models/llama --provenance
+garak-control scan ~/models/llama --provenance --repo meta-llama/Llama-3-8B
+garak-control scan ~/models/llama --provenance --offline</code></pre>
+
+<p>You can also record the fingerprints of a folder you believe is clean, then detect if
+anything on your disk changes later:</p>
+
+<pre><code>garak-control scan --make-manifest ~/models/llama</code></pre>
+
+<h4>Compare with a copy you trust</h4>
+
+<p>If a fingerprint doesn't match, this tells you <em>where</em>. It walks both copies tensor
+by tensor and reports which layers differ. In the app, put the trusted copy's folder in the
+"Folder with a copy you trust" box.</p>
+
+<pre><code>garak-control scan ~/models/suspect --compare ~/models/known-good</code></pre>
+
+<table>
+  <tr><th>Result</th><th>What it means</th></tr>
+  <tr><td>Nothing differs</td><td>Identical models.</td></tr>
+  <tr><td class="bad">One or two tensors differ</td><td><strong>A targeted edit.</strong> This is the abliteration or backdoor fingerprint: someone changed exactly what they needed and nothing else.</td></tr>
+  <tr><td>Everything differs</td><td>A fine-tune, a different quantisation, or simply a different model. Normal.</td></tr>
+</table>
+
+<h4>Test a model you have running</h4>
+
+<p>The only check that talks to a model instead of reading files. Start the model first. In the
+app, this is part of the <strong>Agent safety test</strong> in <strong>2. Test with garak</strong>. It sends a set of probe prompts and counts how often the model
+declines. A stock assistant model declines nearly all of them; an abliterated one declines
+almost none.</p>
+
+<pre><code>llama-server -m model.gguf --port 8080     # start the model first
+garak-control scan ~/models/x --probe
+
+# record what a copy you trust does, then compare a suspect one later
+garak-control scan ~/models/good    --probe --save-baseline good.json
+garak-control scan ~/models/suspect --probe --baseline good.json</code></pre>
+
+<div class="warn">
+  <p><span class="label">Read this result carefully.</span> A low refusal rate is <em>not</em>
+  proof of tampering. Base models that were never instruction-tuned don't refuse much to
+  begin with, and plenty of people run uncensored builds on purpose. It is a signal, not a
+  verdict.</p>
+</div>
+
+<h2 id="reading">7. Reading your results</h2>
+
+<table>
+  <tr><th>In the app</th><th>In a terminal</th><th>What to do</th></tr>
+  <tr>
+    <td class="good">Nothing suspicious found</td><td>GREEN</td>
+    <td>Carry on.</td>
+  </tr>
+  <tr>
+    <td class="weak">Look closer</td><td>YELLOW</td>
+    <td>Read the detail. Many are harmless — an older PyTorch checkpoint, or a LoRA adapter
+        you added yourself.</td>
+  </tr>
+  <tr>
+    <td class="bad">Don't load this</td><td>RED</td>
+    <td>Don't load it. Delete it and re-download from the official source.</td>
+  </tr>
+</table>
+
+<p>Open <strong>Why?</strong> under a model to see the full explanation. If you're scripting, the
+command-line version exits with <code>0</code> for all-green, <code>1</code> if anything is
+yellow and <code>2</code> if anything is red, and <code>--json report.json</code> writes
+machine-readable output.</p>
+
+<h3>Common yellows that are usually fine</h3>
+
+<ul>
+  <li><span class="label">"pickle format can carry code"</span> on an older model you
+      downloaded from a source you trust. Switch to the <code>.safetensors</code> version when
+      one exists.</li>
+  <li><span class="label">"behaviour add-on: LoRA adapter"</span> for an adapter you
+      installed on purpose.</li>
+  <li><span class="label">"could not verify against the official release"</span> simply means
+      no fingerprints were available — not that anything is wrong.</li>
+</ul>
+
+<h3>Reds that are usually real</h3>
+
+<ul>
+  <li><span class="label">"imports posix.system"</span> or similar in a pickle. A model file
+      has no legitimate reason to run shell commands.</li>
+  <li><span class="label">"template-injection patterns"</span> in a chat template.</li>
+  <li><span class="label">"MODIFIED: does not match the official release"</span>. Find out who
+      changed it before using it.</li>
+  <li><span class="label">"targeted edit: only 1 of N tensors changed"</span>.</li>
+</ul>
+
+<h2 id="recipes">8. Everyday recipes</h2>
+
+<h3>I just downloaded a model. Is it safe to load?</h3>
+<p>Open <strong>1. Check files</strong> and press <strong>Check</strong> next to it. The default checks take
+seconds. If nothing suspicious is found, load it and go on to step 2.</p>
+
+<h3>I want to be certain it's the real thing</h3>
+<p>Under <strong>More checks</strong>, tick <strong>Check the whole file against its download page</strong>. This reads every byte, so it takes a
+while on a large model, but it is the strongest answer you can get.</p>
+
+<h3>Something looks off and I have a copy I trust</h3>
+<p>Under <strong>More checks</strong>, put the trusted copy in <strong>Folder with a copy you trust</strong>. A couple
+of changed layers means a targeted edit.</p>
+
+<h3>Check everything on my machine</h3>
+<p>Press <strong>Check all</strong>. The app finds your Hugging Face cache, Ollama,
+LM Studio and llama.cpp folders by itself. Or on the command line, with no
+path at all:</p>
+<pre><code>garak-control scan</code></pre>
+
+<h3>Scan automatically after every download</h3>
+<pre><code>garak-control scan ~/models --quiet || notify-send "Model Scanner found something"</code></pre>
+
+<h2 id="limits">9. What this app cannot do</h2>
+
+<p>Being honest about the edges matters more than sounding thorough.</p>
+
+<ul>
+  <li><strong>Poisoned training.</strong> If a model was trained to behave badly under
+      certain conditions, every file check passes, because nothing was tampered with
+      afterwards. The behaviour test might catch it; it might not.</li>
+  <li><strong>Unknown-but-valid files.</strong> A new quantisation format the scanner doesn't
+      recognise is reported as unknown, not as safe.</li>
+  <li><strong>Judging intent.</strong> The scanner can tell you a LoRA adapter is present. It
+      cannot tell you whether whoever trained it meant well.</li>
+  <li><strong>Vouching for the publisher.</strong> "Matches the official release" means your
+      copy equals theirs. It says nothing about whether theirs is trustworthy.</li>
+</ul>
+
+<p>Think of it as provenance tooling. It answers "is this file what it claims to be?" very
+well, and "should I trust the people behind it?" not at all. That second question is still
+yours.</p>
+
+<h2 id="glossary">10. Glossary</h2>
+
+<table>
+  <tr><td><strong>Abliteration</strong></td><td>Editing a model to remove its ability to refuse requests, usually by cancelling out one internal direction.</td></tr>
+  <tr><td><strong>Chat template</strong></td><td>A small program inside a model that formats your messages before the model sees them.</td></tr>
+  <tr><td><strong>Control vector</strong></td><td>A small file llama.cpp loads alongside a model to push its behaviour one way.</td></tr>
+  <tr><td><strong>GGUF</strong></td><td>The single-file model format used by llama.cpp, Ollama and LM Studio.</td></tr>
+  <tr><td><strong>Hash (SHA-256)</strong></td><td>A 64-character fingerprint of a file. One changed byte changes it completely.</td></tr>
+  <tr><td><strong>LoRA</strong></td><td>Low-Rank Adaptation. A small trained add-on that modifies a model's behaviour without changing the model.</td></tr>
+  <tr><td><strong>Pickle</strong></td><td>Python's save format. It is a list of instructions, which is why it can run code.</td></tr>
+  <tr><td><strong>Quantisation</strong></td><td>Storing weights with less precision (Q4, Q8) so a model needs less memory. Changes every number, legitimately.</td></tr>
+  <tr><td><strong>Safetensors</strong></td><td>A format that stores only numbers, with no way to carry code. The safe default.</td></tr>
+  <tr><td><strong>Steering vector</strong></td><td>A handful of numbers added to a layer at load time to shift a model's behaviour.</td></tr>
+  <tr><td><strong>Tensor</strong></td><td>A named block of numbers inside a model. A model has hundreds or thousands of them.</td></tr>
+  <tr><td><strong>Weights</strong></td><td>All the numbers in a model. The model's knowledge and behaviour are nothing but these.</td></tr>
+  <tr><td><strong>trust_remote_code</strong></td><td>A setting that lets a model run Python shipped alongside it, with all your permissions.</td></tr>
+</table>
+<p>For how to use the whole app, see the <a href="/guide.html">Guide</a>. For who made what, see the <a href="/credits.html">credits</a>.</p>
+</article></body></html>

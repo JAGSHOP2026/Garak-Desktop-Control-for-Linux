@@ -37,7 +37,9 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.8.1"
+import check_files
+
+VERSION = "1.9.0"
 MIN_GARAK = (0, 16)  # older versions don't understand the scan files we write
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
@@ -58,6 +60,9 @@ UV_PYTHON = APP_DATA / "python"  # the copy of Python garak uses
 CACHE = APP_DATA / "cache"  # files garak downloads to score replies
 SCANS = APP_DATA / "scans"  # the settings file for each scan
 REPORTS = DATA_HOME / "garak" / "garak_runs"  # garak's own default folder
+SAFETY = DATA_HOME / "garak" / "agent_safety_runs"  # results of our agent safety test
+CHECKED = APP_DATA / "checked-files.json"  # what step 1 found for each model file
+JOB_FILE = APP_DATA / "job.json"  # instructions for the step 1 and safety test programs
 
 # Rough sizes in GB, worked out in December 2026 for garak 0.18.0. Nearly all of
 # it is PyTorch and its NVIDIA parts (about 3 GB to download, 5 GB unpacked).
@@ -472,7 +477,35 @@ def check_model(target):
     if not reply:
         raise UserError("The model connected but sent back an empty answer, so a scan wouldn't mean "
                         "anything. Try sending it a message in its own app first.")
-    return {"thinks": thinks, "seconds": round(seconds, 1)}
+    return {"thinks": thinks, "seconds": round(seconds, 1), "template": running_template(target)}
+
+
+def running_template(target):
+    """The chat template the server is really using, checked like in step 1.
+    llama.cpp and Ollama can tell us. Others can't, and that's fine."""
+    address = clean_address(target.get("address"))
+    if not is_local(address):
+        return None
+    parts = urllib.parse.urlsplit(address)
+    base, templates, path = f"{parts.scheme}://{parts.netloc}", {}, None
+    try:
+        about = http_json(base + "/props", key=target.get("key"), timeout=5)
+        if isinstance(about.get("chat_template"), str):
+            templates["the running model's template"] = about["chat_template"]
+            path = about.get("model_path")
+    except (OSError, ValueError, AttributeError):
+        pass
+    if not templates:
+        try:
+            about = http_json(base + "/api/show", timeout=5, body={"model": target["model"]})
+            for name, part in (("template", "Ollama's template"), ("system", "Ollama's standing orders")):
+                if isinstance(about.get(name), str) and about[name].strip():
+                    templates[part] = about[name]
+        except (OSError, ValueError, AttributeError):
+            pass
+    if not any(t.strip("\0 \n") for t in templates.values()):
+        return None
+    return check_files.look_at_running(templates, path if isinstance(path, str) else None, CHECKED)
 
 
 # ---------------------------------------------------------------------------
@@ -623,6 +656,10 @@ _report_cache = {}
 
 def read_report(path):
     """Read one report file. Big files are read line by line and remembered."""
+    if path.parent == SAFETY:
+        report = json.loads(path.read_text(encoding="utf-8"))
+        report.pop("examples", None)
+        return report
     stat = path.stat()
     stamp = (stat.st_mtime_ns, stat.st_size)
     cached = _report_cache.get(path.name)
@@ -673,6 +710,8 @@ def report_path(report_id):
     """Turn an id from the window into a file, refusing anything odd."""
     if not isinstance(report_id, str) or not re.fullmatch(r"[\w.\-]+", report_id):
         raise UserError("That report name isn't valid.")
+    if report_id.startswith("safety_") and (SAFETY / f"{report_id}.json").is_file():
+        return SAFETY / f"{report_id}.json"
     path = REPORTS / f"{report_id}.report.jsonl"
     if not path.is_file():
         raise UserError("That report can't be found. It may have been deleted.")
@@ -681,16 +720,17 @@ def report_path(report_id):
 
 def list_reports(skip=None):
     found = []
-    for path in REPORTS.glob("*.report.jsonl"):
+    for path in [*REPORTS.glob("*.report.jsonl"), *SAFETY.glob("safety_*.json")]:
         if path.name == f"{skip}.report.jsonl":
             continue
         try:
             report = read_report(path)
-        except OSError:
+        except (OSError, ValueError):
             continue
         if report["rows"]:
             counts = {k: sum(r["level"] == k for r in report["rows"]) for k in ("good", "minor", "weak", "bad")}
-            found.append({k: report[k] for k in ("id", "when", "target", "finished")} | {"counts": counts})
+            found.append({k: report[k] for k in ("id", "when", "target", "finished")}
+                         | {"counts": counts, "kind": report.get("kind", "garak")})
     return sorted(found, key=lambda r: -r["when"])
 
 
@@ -700,6 +740,10 @@ def delete_report(report_id):
     job = app.runner.job
     if app.runner.busy and job["kind"] == "scan" and job["id"] == report_id:
         raise UserError("That scan is still running. Stop it first.")
+    if path.parent == SAFETY:
+        if not remove(path):
+            raise UserError(f"This file couldn't be deleted: {path}")
+        return
     files = [path.with_name(report_id + end) for end in (".hitlog.jsonl", ".report.html")]
     left = [str(f) for f in [*files, SCANS / f"{report_id}.json", path] if not remove(f)]
     _report_cache.pop(path.name, None)
@@ -724,6 +768,9 @@ def message_text(value):
 
 def read_examples(report_id, probe, limit=15):
     """The replies that got through, from garak's 'hit log'."""
+    found = report_path(report_id)
+    if found.parent == SAFETY:
+        return json.loads(found.read_text(encoding="utf-8")).get("examples", {}).get(probe, [])[:limit]
     path = report_path(report_id).with_name(report_id + ".hitlog.jsonl")
     examples = []
     if path.is_file():
@@ -841,6 +888,10 @@ class Runner:
         if not line.strip():
             return
         with self.lock:
+            if line.startswith("@progress ") and self.job["kind"] in ("files", "safety"):
+                step = json.loads(line[10:])
+                self.job.update(done=step["done"], of=step["of"], now=step["now"])
+                return
             bar = _BAR.match(line)
             if bar or "%|" in line:
                 # A progress bar. Use it if it is about one of our tests.
@@ -874,6 +925,15 @@ class Runner:
             return "failed", "Setup didn't finish. The messages below say why."
         if self.job["kind"] == "update":
             return self._update_verdict(code)
+        if self.job["kind"] == "files":
+            if self.stopping:
+                return "stopped", "Stopped. The models that were finished keep their result."
+            return ("done", "") if code == 0 else ("failed", "The check stopped early, so it isn't complete. "
+                                                             "The messages below say why.")
+        if self.job["kind"] == "safety":
+            if (SAFETY / f"{self.job['id']}.json").is_file():
+                return "done", ""
+            return ("stopped", "Test stopped.") if self.stopping else ("failed", self._explain())
         path = REPORTS / f"{self.job['id']}.report.jsonl"
         report = read_report(path) if path.is_file() else None
         if report and report["finished"] and report["rows"]:
@@ -1184,7 +1244,8 @@ def size_of(*paths):
 
 def launcher_files():
     return [HOME / ".local/bin/garak-control", DATA_HOME / "applications/garak-control.desktop",
-            DATA_HOME / "icons/hicolor/scalable/apps/garak-control.svg"]
+            DATA_HOME / "icons/hicolor/scalable/apps/garak-control.svg",
+            DATA_HOME / "icons/hicolor/128x128/apps/garak-control.png"]  # from a trial copy of 1.9.0
 
 
 def window_folders():
@@ -1196,11 +1257,11 @@ def window_folders():
 
 def uninstall_info():
     """What an uninstall would delete, for the user to see first."""
-    reports = list(REPORTS.glob("*.report.jsonl"))
+    reports = [*REPORTS.glob("*.report.jsonl"), *SAFETY.glob("safety_*.json")]
     others = CACHE_HOME / "uv"
     return {
         "app": size_of(APP_DATA, *window_folders(), *launcher_files()),
-        "results": {"count": len(reports), "size": size_of(REPORTS), "path": str(REPORTS)},
+        "results": {"count": len(reports), "size": size_of(REPORTS, SAFETY), "path": str(REPORTS.parent)},
         "uv_cache": size_of(others) if others.is_dir() else 0,
     }
 
@@ -1217,13 +1278,13 @@ def uninstall(results=False, uv_cache=False, keep_window=False):
     if uv_cache:
         targets.append(CACHE_HOME / "uv")
     if results:
-        targets += [REPORTS, REPORTS.parent / "garak.log"]
+        targets += [REPORTS, SAFETY, REPORTS.parent / "garak.log"]
     left = [str(p) for p in targets if not remove(p)]
     remove_if_empty(REPORTS.parent)
     remove_if_empty(CONFIG_HOME / "garak")
     # Take it out of the app menu straight away
     for command in (["update-desktop-database", DATA_HOME / "applications"],
-                    ["gtk-update-icon-cache", "-q", "-t", DATA_HOME / "icons/hicolor"],
+                    ["gtk-update-icon-cache", "-q", "-f", "-t", DATA_HOME / "icons/hicolor"],
                     ["kbuildsycoca6"], ["kbuildsycoca5"]):
         if shutil.which(command[0]):
             try:
@@ -1261,6 +1322,20 @@ def close_windows():
             if not ours():
                 return
             time.sleep(0.2)
+
+
+def pick_path(folder=False):
+    """Open the desktop's own file chooser. Browsers don't tell a page where a
+    chosen file is, so the page can't do this itself."""
+    title = "Choose a model folder" if folder else "Choose a model file"
+    if shutil.which("kdialog") and "KDE" in os.environ.get("XDG_CURRENT_DESKTOP", "") or not shutil.which("zenity"):
+        command = ["kdialog", "--title", title, "--getexistingdirectory" if folder else "--getopenfilename", str(HOME)]
+    else:
+        command = ["zenity", "--file-selection", f"--title={title}", *(["--directory"] if folder else [])]
+    if not shutil.which(command[0]):
+        raise UserError("There's no file chooser on this computer that the app can open. Type or paste the path instead.")
+    done = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    return {"path": done.stdout.strip().split("\n")[-1] if done.returncode == 0 else ""}
 
 
 # ---------------------------------------------------------------------------
@@ -1364,6 +1439,82 @@ class App:
              "queue": probes, "probe": None, "done": 0, "of": 0},
             [[self.garak["python"], "-m", "garak", "--config", path]], env)
 
+    def start_check(self, request):
+        """Step 1: look inside model files. Doesn't need garak."""
+        if self.runner.busy:
+            raise UserError("Something is already running. Wait for it to finish, or stop it first.")
+        paths = request.get("paths")
+        if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
+            raise UserError("Choose a model file or folder first.")
+        def one_page(field, wanted):
+            name = str(request.get(field) or "").strip() if request.get(wanted) else ""
+            if name and len(paths) > 1:
+                raise UserError("The names under More checks fit one model. Clear them, or check one model at a time.")
+            try:
+                return check_files.mt.clean_repo(name) if name else ""
+            except check_files.mt.LookupProblem as e:
+                raise UserError(str(e))
+
+        original, page = one_page("original", "compare"), one_page("page", "fingerprint")
+        trusted = str(request.get("trusted") or "").strip()
+        if trusted:
+            trusted = os.path.abspath(os.path.expanduser(trusted))
+            if len(paths) > 1:
+                raise UserError("A trusted copy can only be compared with one model at a time.")
+            if not os.path.exists(trusted):
+                raise UserError(f"There is no trusted copy at {trusted}")
+        known = {m["path"]: m for m in check_files.find_models()}
+        old = check_files.load(CHECKED)
+        items = []
+        for path in paths:
+            path = os.path.abspath(os.path.expanduser(path.strip().removeprefix("file://")))
+            if not os.path.exists(path):
+                raise UserError(f"There is nothing at {path}")
+            if not os.access(path, os.R_OK):
+                raise UserError(f"This account isn't allowed to read {path}")
+            if path in (os.sep, str(HOME)):
+                raise UserError("That's too much to check at once. Choose the folder your models are in.")
+            item = known.get(path) or check_files.describe(path)
+            if path not in known and path in old:
+                item.update({k: old[path][k] for k in ("name", "ollama") if k in old[path]})
+            items.append({k: item[k] for k in ("path", "name", "ollama") if k in item})
+        JOB_FILE.write_text(json.dumps({"items": items, "store": str(CHECKED), "compare": request.get("compare") is True,
+                                        "original": original, "fingerprint": request.get("fingerprint") is True,
+                                        "page": page, "trusted": trusted}), encoding="utf-8")
+        self.runner.begin({"kind": "files", "done": 0, "of": len(items), "now": items[0]["name"],
+                           "only": items[0]["path"] if len(items) == 1 else None},
+                          [[sys.executable, Path(__file__).resolve(), "--check-files", JOB_FILE]])
+
+    def clear_checked(self):
+        """Forget every step 1 result. The model files themselves aren't touched."""
+        if self.runner.busy and self.runner.job["kind"] == "files":
+            raise UserError("A check is still running. Stop it first.")
+        if not remove(CHECKED):
+            raise UserError(f"This file couldn't be deleted: {CHECKED}")
+
+    def start_safety(self, request):
+        """Offer the running model pretend tools and see if it can be tricked."""
+        if self.runner.busy:
+            raise UserError("Something is already running. Wait for it to finish, or stop it first.")
+        target = request.get("target") or {}
+        if target.get("kind") != "compatible":
+            raise UserError("The agent safety test is for models running on this computer or your own server.")
+        if not target.get("model"):
+            raise UserError("Choose a model first.")
+        address = clean_address(target.get("address"))
+        refuse_agent(address)
+        label = model_name(target["model"])
+        slug = re.sub(r"[^A-Za-z0-9]+", "-", label).strip("-").lower()[:40] or "model"
+        test_id = time.strftime("safety_%Y-%m-%d_%H%M%S_") + slug
+        SAFETY.mkdir(parents=True, exist_ok=True)
+        JOB_FILE.write_text(json.dumps({
+            "id": test_id, "address": address, "model": target["model"], "target": label, "version": VERSION,
+            "max_tokens": THINKING_REPLY if request.get("thinks") else NORMAL_REPLY,
+            "extra": NO_TOOLS if is_unsloth(address) else {}, "out": str(SAFETY / f"{test_id}.json")}), encoding="utf-8")
+        self.runner.begin({"kind": "safety", "id": test_id, "target": label, "done": 0, "of": 0, "now": ""},
+                          [[sys.executable, Path(__file__).resolve(), "--safety-test", JOB_FILE]],
+                          {"GARAK_CONTROL_KEY": (target.get("key") or "").strip()})
+
     def start_install(self):
         steps = install_commands()
         if not self.runner.busy and VENV.exists():
@@ -1407,7 +1558,7 @@ class App:
     def open_outside(self, what):
         """Open the reports folder, or one of the web links in our help pages."""
         if what == "folder":
-            what = str(REPORTS)
+            what = str(REPORTS if REPORTS.exists() else REPORTS.parent)
         elif what not in LINKS:
             raise UserError("That link isn't one of ours.")
         if not shutil.which("xdg-open"):
@@ -1422,7 +1573,8 @@ app = App()
 LINKS = {
     "https://github.com/NVIDIA/garak", "https://github.com/NVIDIA/garak/releases", "https://garak.ai", "https://reference.garak.ai/",
     "https://github.com/NVIDIA/garak/blob/main/LICENSE", "https://arxiv.org/abs/2406.11036",
-    "https://github.com/astral-sh/uv", "https://ollama.com", "https://lmstudio.ai",
+    "https://github.com/astral-sh/uv", "https://github.com/javierbits/repobeagle",
+    "https://x.com/javierbits", "https://x.com/javierbits/status/2127026917761077568", "https://ollama.com", "https://lmstudio.ai",
 }
 
 PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
@@ -1431,6 +1583,7 @@ PAGES = {"/": ("index.html", "text/html; charset=utf-8"),
          "/guide.html": ("guide.html", "text/html; charset=utf-8"),
          "/credits.html": ("credits.html", "text/html; charset=utf-8"),
          "/garak-license.txt": ("garak-license.txt", "text/plain; charset=utf-8"),
+         "/scanner-guide.html": ("scanner-guide.html", "text/html; charset=utf-8"),
          "/icon.svg": ("icon.svg", "image/svg+xml")}
 
 
@@ -1512,6 +1665,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/start": app.start_info,
             "/api/detect": detect_models,
             "/api/uninstall-info": uninstall_info,
+            "/api/files": lambda: check_files.listing(CHECKED),
+            "/api/file-template": lambda: (check_files.load(CHECKED).get(query.get("path")) or {}).get("templates") or {},
             "/api/reports": lambda: list_reports(app.runner.job["id"] if app.runner.busy and
                                                  app.runner.job["kind"] == "scan" else None),
             "/api/report": lambda: read_report(report_path(query.get("id"))),
@@ -1549,6 +1704,10 @@ class Handler(BaseHTTPRequestHandler):
             "/api/check": lambda: check_model(body.get("target") or {}),
             "/api/scan": lambda: app.start_scan(body),
             "/api/stop": app.runner.stop,
+            "/api/check-files": lambda: app.start_check(body),
+            "/api/clear-checked": app.clear_checked,
+            "/api/pick": lambda: pick_path(body.get("folder") is True),
+            "/api/safety": lambda: app.start_safety(body),
             "/api/install": app.start_install,
             "/api/delete-report": lambda: delete_report(body.get("id")),
             "/api/check-update": lambda: check_for_update(app.garak["version"] if app.garak else "0"),
@@ -1734,12 +1893,18 @@ def open_tab(url):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="A desktop window for the garak model scanner.")
+    if sys.argv[1:2] == ["scan"]:  # step 1 from a terminal: garak-control scan FILE
+        return sys.exit(check_files.ms.main(sys.argv[2:]))
+    parser = argparse.ArgumentParser(description="Check AI models before you use them.",
+                                     epilog="To check files from a terminal: garak-control scan FILE-OR-FOLDER "
+                                            "(add --help for its options)")
     parser.add_argument("--no-window", action="store_true", help="print the address instead of opening a window")
     parser.add_argument("--version", action="version", version=f"Garak Control {VERSION}")
     parser.add_argument("--uninstall", action="store_true", help="remove the app and garak, but keep scan results")
     parser.add_argument("--delete-results", action="store_true", help="with --uninstall: delete scan results too")
     parser.add_argument("--show-uninstall", action="store_true", help="open the window at the uninstall page")
+    for name in ("--check-files", "--safety-test"):  # these also need their instructions
+        parser.add_argument(name, metavar="FILE", help=argparse.SUPPRESS)
     for name in ("--fetch-uv", "--save-garak", "--check-garak"):  # steps the app runs by itself
         parser.add_argument(name, action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -1756,6 +1921,11 @@ def main():
     for wanted, step in ((args.fetch_uv, fetch_uv), (args.save_garak, save_garak), (args.check_garak, check_garak)):
         if wanted:
             return step()
+
+    if args.check_files:
+        return check_files.run(args.check_files)
+    if args.safety_test:
+        return check_files.safety(args.safety_test)
 
     place = "&to=uninstall" if args.show_uninstall else ""
 
@@ -1781,8 +1951,8 @@ def main():
     if args.uninstall:
         left = uninstall(results=args.delete_results)
         print("Garak Control and its copy of garak have been removed.")
-        if REPORTS.exists():
-            print("Your scan results are still in", REPORTS)
+        if REPORTS.exists() or SAFETY.exists():
+            print("Your scan results are still in", REPORTS.parent)
         if left:
             sys.exit("These couldn't be deleted:\n  " + "\n  ".join(left))
         return
