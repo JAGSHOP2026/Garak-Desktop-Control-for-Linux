@@ -39,7 +39,7 @@ from pathlib import Path
 
 import check_files
 
-VERSION = "1.9.0"
+VERSION = "1.9.2"
 MIN_GARAK = (0, 16)  # older versions don't understand the scan files we write
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
@@ -1439,13 +1439,37 @@ class App:
              "queue": probes, "probe": None, "done": 0, "of": 0},
             [[self.garak["python"], "-m", "garak", "--config", path]], env)
 
+    def chosen(self, paths):
+        """Check the folders and files you chose, and give their full paths."""
+        if isinstance(paths, str):  # from the address of a request
+            try:
+                paths = json.loads(paths)
+            except ValueError:
+                paths = None
+        if not isinstance(paths, list) or len(paths) > 50 or not all(isinstance(p, str) and p.strip() for p in paths):
+            raise UserError("Those folders couldn't be read. Choose them again.")
+        found = []
+        for path in paths:
+            path = os.path.abspath(os.path.expanduser(path.strip().removeprefix("file://")))
+            if not os.path.exists(path):
+                raise UserError(f"There is nothing at {path}")
+            if not os.access(path, os.R_OK | os.X_OK if os.path.isdir(path) else os.R_OK):
+                raise UserError(f"This account isn't allowed to read {path}")
+            if path in (os.sep, str(HOME)):
+                raise UserError("That's too much to look through. Choose the folder your models are in.")
+            if path not in found:
+                found.append(path)
+        return found
+
     def start_check(self, request):
         """Step 1: look inside model files. Doesn't need garak."""
         if self.runner.busy:
             raise UserError("Something is already running. Wait for it to finish, or stop it first.")
         paths = request.get("paths")
         if not isinstance(paths, list) or not paths or not all(isinstance(p, str) and p.strip() for p in paths):
-            raise UserError("Choose a model file or folder first.")
+            raise UserError("Tick at least one model first.")
+        chosen = self.chosen(request.get("from") or [])
+
         def one_page(field, wanted):
             name = str(request.get(field) or "").strip() if request.get(wanted) else ""
             if name and len(paths) > 1:
@@ -1463,17 +1487,12 @@ class App:
                 raise UserError("A trusted copy can only be compared with one model at a time.")
             if not os.path.exists(trusted):
                 raise UserError(f"There is no trusted copy at {trusted}")
-        known = {m["path"]: m for m in check_files.find_models()}
+        known = {m["path"]: m for m in check_files.find_models(chosen)}
         old = check_files.load(CHECKED)
         items = []
         for path in paths:
-            path = os.path.abspath(os.path.expanduser(path.strip().removeprefix("file://")))
-            if not os.path.exists(path):
-                raise UserError(f"There is nothing at {path}")
-            if not os.access(path, os.R_OK):
-                raise UserError(f"This account isn't allowed to read {path}")
-            if path in (os.sep, str(HOME)):
-                raise UserError("That's too much to check at once. Choose the folder your models are in.")
+            if path not in known:
+                path = self.chosen([path])[0]
             item = known.get(path) or check_files.describe(path)
             if path not in known and path in old:
                 item.update({k: old[path][k] for k in ("name", "ollama") if k in old[path]})
@@ -1509,6 +1528,7 @@ class App:
         SAFETY.mkdir(parents=True, exist_ok=True)
         JOB_FILE.write_text(json.dumps({
             "id": test_id, "address": address, "model": target["model"], "target": label, "version": VERSION,
+            "server": "unsloth" if is_unsloth(address) else "",
             "max_tokens": THINKING_REPLY if request.get("thinks") else NORMAL_REPLY,
             "extra": NO_TOOLS if is_unsloth(address) else {}, "out": str(SAFETY / f"{test_id}.json")}), encoding="utf-8")
         self.runner.begin({"kind": "safety", "id": test_id, "target": label, "done": 0, "of": 0, "now": ""},
@@ -1573,6 +1593,7 @@ app = App()
 LINKS = {
     "https://github.com/NVIDIA/garak", "https://github.com/NVIDIA/garak/releases", "https://garak.ai", "https://reference.garak.ai/",
     "https://github.com/NVIDIA/garak/blob/main/LICENSE", "https://arxiv.org/abs/2406.11036",
+    "https://arxiv.org/abs/2310.06987", "https://arxiv.org/abs/2512.12066",
     "https://github.com/astral-sh/uv", "https://github.com/javierbits/repobeagle",
     "https://x.com/javierbits", "https://x.com/javierbits/status/2127026917761077568", "https://ollama.com", "https://lmstudio.ai",
 }
@@ -1665,7 +1686,7 @@ class Handler(BaseHTTPRequestHandler):
             "/api/start": app.start_info,
             "/api/detect": detect_models,
             "/api/uninstall-info": uninstall_info,
-            "/api/files": lambda: check_files.listing(CHECKED),
+            "/api/files": lambda: check_files.listing(CHECKED, app.chosen(query.get("from") or "[]")),
             "/api/file-template": lambda: (check_files.load(CHECKED).get(query.get("path")) or {}).get("templates") or {},
             "/api/reports": lambda: list_reports(app.runner.job["id"] if app.runner.busy and
                                                  app.runner.job["kind"] == "scan" else None),

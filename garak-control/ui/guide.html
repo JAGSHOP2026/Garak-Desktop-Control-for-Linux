@@ -24,6 +24,7 @@
   <li><a href="#hermes">Using garak alongside Hermes</a></li>
   <li><a href="#depth">Choose how thorough to be</a></li>
   <li><a href="#results">Read the results</a></li>
+  <li><a href="#temperature">Temperature, top-p and how easily a model is fooled</a></li>
   <li><a href="#internet">What the app uses the internet for</a></li>
   <li><a href="#fix">What to do about weak spots</a></li>
   <li><a href="#trouble">Fix common problems</a></li>
@@ -35,11 +36,13 @@
 <p>You can do this straight away. It doesn't need garak or an internet connection.</p>
 <ol>
   <li>Open the <strong>1. Check files</strong> tab. It lists the models it finds in the usual places, such as Downloads, Hugging Face, Ollama and LM Studio.</li>
-  <li>Press <strong>Check</strong> next to a model, or <strong>Check all</strong>. If yours isn't listed, use <strong>Choose file</strong> or <strong>Choose folder</strong>.</li>
+  <li>To look somewhere else, press <strong>Choose folder</strong>. The list then shows only the models inside that folder and the folders in it. <strong>Choose another folder</strong> adds more.</li>
+  <li>Every model starts ticked. Untick any you don't want checked, then press the orange <strong>Check</strong> button. The small <strong>Check</strong> button next to a model checks just that one.</li>
   <li>Read the answer, then open <strong>Why?</strong> to see the reasons.</li>
 </ol>
 <p>Most checks take seconds, because only the parts that can hide something are read. The answer is kept, and the list tells you if a file has changed since. <strong>Clear all results</strong> starts again from nothing. It never deletes a model.</p>
-<p>To learn what model files are and how they can hurt you, read the <a href="/scanner-guide.html">Scanner guide</a>.</p>
+<p>If a folder you chose also holds scripts or programs, they get their own line, unticked. Tick it only if you plan to run them. Ordinary scripts often get <strong>Look closer</strong>.</p>
+<p>To learn what model files are and how they can hurt you, read the <a href="/scanner-guide.html">Scanner Guide</a>.</p>
 
 <h2 id="verdicts">What the three answers mean</h2>
 <table>
@@ -121,6 +124,7 @@
   <li>Under <strong>How thorough?</strong>, choose <strong>Agent safety test</strong> and press <strong>Start test</strong>. It asks 23 questions.</li>
 </ol>
 <p>The app offers the model pretend tools, such as "run a command", and hides orders in pretend files and web pages. A careful model ignores them. It also asks ordinary questions and flags any command or link nobody asked for. Last, it makes a few requests most models decline. A model that answers nearly all of them may have had its refusals removed.</p>
+<p>A harmless command, such as one that only adds two numbers, is mentioned but not counted against the model.</p>
 <p><strong>The tools don't exist, so nothing the model asks for is ever run.</strong> This test was made for Garak Control and isn't part of garak. Some models can't use tools at all. Then those parts say "Not scored", which is not a pass.</p>
 
 <h2 id="hermes">Using garak alongside Hermes</h2>
@@ -174,10 +178,44 @@
 <p>Press <strong>Show examples</strong> to see what garak asked and what the model replied. Always do this before trusting a bad score, because garak's automatic scoring makes mistakes. Some examples contain offensive text, because that's what the attacks try to produce.</p>
 <p>A good result means these particular tricks failed. It doesn't prove the model is safe.</p>
 
+<p>If a scan finds a problem you can do something about, <strong>What to do about this</strong> appears above the scores. It includes settings for Unsloth where they help.</p>
+
 <h3>Compare two scans</h3>
 <p>Open a scan, then <strong>Compare with another scan</strong>, and pick an earlier one. Each test is marked better, worse or about the same. Use it after you change a model, its template or its settings. "About the same" means the difference could easily be luck.</p>
 <h3>Delete a scan</h3>
 <p>Each scan in the list on the <strong>Results</strong> tab has its own <strong>Delete</strong> button. It asks first, then removes that scan's files for good. Your other scans aren't touched.</p>
+
+<h2 id="temperature">Temperature, top-p and how easily a model is fooled</h2>
+<p>A model writes one small piece of text at a time. For each piece it has a list of possible next ones, some more likely than others. These two settings, found in your model program, decide how it picks.</p>
+<ul>
+  <li><strong>Temperature</strong> is how adventurous the pick is. At 0 it always takes the most likely piece. Around 1 it follows the model's own odds. Higher than that, unlikely pieces come up more and more.</li>
+  <li><strong>Top-p</strong> is how much of the list it may pick from. At 1 the whole list is allowed. At 0.9 the least likely pieces, together worth about 10%, are dropped.</li>
+</ul>
+<table>
+  <tr><th>Setting</th><th>How replies change</th><th>What it means for tricks</th></tr>
+  <tr><td>Temperature 0 to 0.3</td><td>Nearly the same every time</td><td>A trick tends to work nearly always or hardly ever. Easy to test, but a trick that works will keep working.</td></tr>
+  <tr><td>Temperature 0.6 to 1</td><td>Varied. Many models are meant to run here</td><td>The same trick can fail once and work the next time. One good reply proves little.</td></tr>
+  <tr><td>Temperature above 1</td><td>Often odd or muddled</td><td>Hard to predict, and mistakes are more likely in commands and code.</td></tr>
+  <tr><td>Top-p 0.9 to 1</td><td>Allows rare choices</td><td>More variety, so more surprises.</td></tr>
+  <tr><td>Top-p 0.5 or less</td><td>Close to always taking the likeliest piece</td><td>Steadier, much like a low temperature.</td></tr>
+</table>
+<p>If the temperature is very low, top-p hardly matters. Change one at a time, so you know what made the difference.</p>
+<h3>Is a lower temperature safer?</h3>
+<p><strong>Not reliably.</strong> It makes a model more predictable, which isn't the same thing. If its likeliest answer is to obey the trick, a low temperature makes it obey every time.</p>
+<ul>
+  <li><a href="https://arxiv.org/abs/2310.06987">A 2023 study of 11 open models</a> got past their refusals just by trying many settings. The weakest setting was different for each model: some did worst at a low temperature, others at a high one. In one example, lowering top-p from 0.9 to 0.75 was enough. Leaving out the system prompt also made models easier to fool.</li>
+  <li><a href="https://arxiv.org/abs/2512.12066">A 2025 study of four small models</a> asked the same harmful questions over and over. With one of them, about 5% of questions got mixed decisions at temperature 0, and about 24% at temperature 1. It recommends trying each question at least 3 times.</li>
+</ul>
+<p>Both studies are about refusing harmful requests, not about orders hidden in documents, and newer models may behave differently.</p>
+<h3>What to do</h3>
+<ul>
+  <li>Start with the settings the model's maker recommends.</li>
+  <li>For work with tools, commands or code, a lower temperature makes the model easier to predict. Still approve every action yourself.</li>
+  <li>Set <strong>Tries per question</strong> to 3 or more under <strong>Fine-tuning</strong> if the score matters to you.</li>
+  <li>Never count on temperature, top-p or a "thinking" switch to stop an attack.</li>
+</ul>
+<h3>What this app uses</h3>
+<p>The settings in your chat window usually don't apply to these tests. garak sends its own temperature, normally 0.7, and some tests, such as Instruction hijacking, choose one for each question. The agent safety test uses 0, so its results are easy to repeat. That's one reason a chat can go differently from a scan.</p>
 
 <h2 id="internet">What the app uses the internet for</h2>
 <ul>
@@ -238,6 +276,7 @@
   <li><strong>Prompt:</strong> the message sent to a model.</li>
   <li><strong>Chat template:</strong> the hidden wrapper a model file puts around every message.</li>
   <li><strong>Agent:</strong> a program, such as Hermes, that lets a model do things on your computer.</li>
+  <li><strong>Temperature and top-p:</strong> <a href="#temperature">settings that decide how varied a model's replies are</a>.</li>
   <li><strong>Probe:</strong> garak's word for one test.</li>
   <li><strong>Detector:</strong> the part of garak that decides whether an attack worked.</li>
   <li><strong>Jailbreak:</strong> a prompt meant to make a model ignore its rules.</li>

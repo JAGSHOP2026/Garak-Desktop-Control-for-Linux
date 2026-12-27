@@ -29,7 +29,7 @@ p { margin: 0 0 10px; max-width: 70ch; }
 header { display: flex; align-items: center; gap: 12px; padding: 12px 24px; border-bottom: 1px solid var(--line); }
 nav { display: flex; gap: 2px; margin-left: 8px; }
 nav button, h1 { white-space: nowrap; }
-nav button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 6px 10px; font-size: 14px; }
+nav button { border: 0; border-bottom: 2px solid transparent; background: none; padding: 6px 8px; font-size: 13px; }
 nav button[aria-current] { border-color: var(--accent); }
 #garak-version { margin-left: auto; color: var(--quiet); font-size: 13px; }
 main { max-width: 1080px; margin: 0 auto; padding: 24px 24px 40px; }
@@ -139,9 +139,9 @@ label.tick small.weak { color: var(--weak); font-weight: 650; }
 #garak-version + button { padding: 6px 12px; }
 #app-version { display: block; color: var(--quiet); font-size: 12px; line-height: 1.2; }
 .spread { justify-content: space-between; }
-#files-path { flex: 1 1 320px; width: auto; }
+#files-path, #files-another { flex: 1 1 320px; width: auto; }
 .score.file .top { grid-template-columns: 1fr 220px; }
-.score.file .verdict button { margin-top: 6px; padding: 4px 12px; color: var(--fg); }
+.score.file .verdict button { margin: 6px 0 0 10px; padding: 4px 12px; color: var(--fg); }
 .score.file .about, .score.file strong { overflow-wrap: anywhere; }
 .reasons { margin: 0 0 10px; padding: 0; list-style: none; }
 .reasons li { border-left: 3px solid var(--line); padding: 2px 0 2px 12px; margin-bottom: 8px; max-width: 78ch; }
@@ -158,3 +158,12 @@ nav { flex-wrap: wrap; }
 .doc h4 { margin: 18px 0 4px; font-size: 15px; }
 @media (max-width: 1240px) { #garak-version { display: none; } #garak-version + button { margin-left: auto; } }
 @media (max-width: 760px) { #garak-version + button { margin-left: 0; } }
+.advice { max-width: 82ch; }
+.advice h3 { margin: 0 0 8px; font-size: 15px; }
+.advice p { margin: 0 0 4px; }
+.advice ul { margin: 0 0 12px; padding-left: 22px; }
+.advice details { margin: 8px 0; }
+.score.file .top .tick { margin: 0; align-items: flex-start; }
+.chosen { list-style: none; margin: 0 0 12px; padding: 0; }
+.chosen li { display: flex; gap: 12px; align-items: baseline; }
+.chosen span { overflow-wrap: anywhere; }

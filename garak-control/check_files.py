@@ -23,17 +23,21 @@ import model_scanner_templates as mt  # noqa: E402
 WEIGHTS = (".gguf", ".ggml", ".safetensors", ".bin", ".pt", ".pth", ".ckpt", ".pkl", ".pickle", ".keras", ".h5",
            ".onnx", ".llamafile")
 SPLIT = re.compile(r"-(\d{5})-of-(\d{5})(?=\.\w+$)")  # one model saved as several files
+LOOSE = (".py", ".sh", ".bash", ".bat", ".cmd", ".ps1", ".exe", ".dll", ".so", ".js", ".jar", ".jinja", ".pyc", ".msi", ".appimage")
+OTHERS = "/*"  # added to a folder's path: its scripts and programs, not its models
+SKIPPED = ("blobs", "manifests", "node_modules", "__pycache__", "venv", "site-packages")
 DEEPEST = 6  # folders inside folders
+DEEPEST_CHOSEN = 12  # the same, in a folder you chose yourself
 MOST = 500  # models listed
 KEPT_TEMPLATE = 200_000
 
 
-def places(extra=()):
+def places():
     """Folders where models are usually kept, plus Downloads."""
     home = Path.home()
     likely = [*ms.default_roots(), *(home / n for n in ("Downloads", "Models", "AI", "llm", "LLM", "llama.cpp/models",
                                                         ".local/share/Jan/data", "jan/models", ".unsloth/studio",
-                                                        ".hermes/models")), "/var/lib/ollama", *extra]
+                                                        ".hermes/models")), "/var/lib/ollama"]
     found, seen = [], set()
     for place in likely:
         real = os.path.realpath(place)
@@ -52,10 +56,40 @@ def nice_name(folder):
     return Path(folder).name
 
 
+def is_model_folder(files):
+    """Hugging Face style: several files that only make sense together."""
+    return (any(f.lower().endswith(WEIGHTS) for f in files)
+            and any(n in files for n in ("config.json", "adapter_config.json", "tokenizer_config.json")))
+
+
+def look_inside(root, deepest):
+    """os.walk, without folders that never hold models of their own."""
+    for folder, dirs, files in os.walk(root):
+        deep = folder[len(root.rstrip(os.sep)):].count(os.sep)
+        dirs[:] = [] if deep >= deepest else sorted(d for d in dirs if d not in SKIPPED and (not d.startswith(".") or d == ".cache"))
+        yield folder, dirs, sorted(files)
+
+
+def loose_files(folder):
+    """Scripts and programs lying next to models. Folders that are a model
+    are left out, because checking the model covers everything in them."""
+    found = []
+    for here, dirs, files in look_inside(folder, DEEPEST_CHOSEN):
+        if is_model_folder(files):
+            dirs[:] = []
+            continue
+        found += [os.path.join(here, f) for f in files if f.lower().endswith(LOOSE) or f == "Modelfile"]
+    return found[:5000]
+
+
 def describe(path):
-    """One entry for the list: a single model file, or a folder that is a model."""
+    """One entry for the list: a single model file, a folder that is a model,
+    or the scripts and programs in a folder."""
     path, missing = str(path), 0
-    if os.path.isdir(path):
+    if path.endswith(OTHERS):
+        files = loose_files(path[:-len(OTHERS)])
+        name = "Scripts and programs in " + (os.path.basename(path[:-len(OTHERS)]) or path)
+    elif os.path.isdir(path):
         files = [os.path.join(path, n) for n in sorted(os.listdir(path))]
         files = [f for f in files if os.path.isfile(f)]
         name = nice_name(path)
@@ -94,8 +128,9 @@ def ollama_models(root):
     return found
 
 
-def find_models(extra=()):
-    """Every model in the usual places. Quick: only names and sizes are read."""
+def find_models(chosen=()):
+    """Every model in the usual places, or only those in what you chose.
+    Quick: only names and sizes are read."""
     found, seen = [], set()
 
     def add(item):
@@ -104,21 +139,19 @@ def find_models(extra=()):
             seen.add(real)
             found.append(item)
 
-    for root in places(extra):
+    for root in chosen or places():
+        if os.path.isfile(root):
+            add(describe(root))
+            continue
         for holder in (root, os.path.join(root, "models")):
             if os.path.isdir(os.path.join(holder, "manifests")):
                 for item in ollama_models(holder):
                     add(item)
-        for folder, dirs, files in os.walk(root):
-            deep = folder[len(root):].count(os.sep)
-            dirs[:] = [] if deep >= DEEPEST else sorted(
-                d for d in dirs if d not in ("blobs", "manifests", "node_modules", "__pycache__", "venv", "site-packages")
-                and (not d.startswith(".") or d in (".cache",)))
-            weights = [f for f in sorted(files) if f.lower().endswith(WEIGHTS)]
+        for folder, _, files in look_inside(root, DEEPEST_CHOSEN if chosen else DEEPEST):
+            weights = [f for f in files if f.lower().endswith(WEIGHTS)]
             if not weights:
                 continue
-            # Hugging Face style: several files that only make sense together
-            if "config.json" in files or "adapter_config.json" in files or "tokenizer_config.json" in files:
+            if is_model_folder(files):
                 add(describe(folder))
                 weights = [f for f in weights if f.lower().endswith(".gguf")]
             for name in weights:
@@ -128,7 +161,9 @@ def find_models(extra=()):
                 if name.lower().endswith((".bin", ".pkl", ".pickle", ".h5")) and os.path.getsize(os.path.join(folder, name)) < 1_000_000:
                     continue  # small loose files with these names are rarely models
                 add(describe(os.path.join(folder, name)))
-    return sorted(found, key=lambda i: i["name"].lower())
+        if chosen and loose_files(root):
+            add({**describe(root.rstrip(os.sep) + OTHERS), "folder": root, "others": True})
+    return sorted(found, key=lambda i: (bool(i.get("others")), i["name"].lower()))
 
 
 # ---------------------------------------------------------------------------
@@ -152,14 +187,15 @@ def save(store, path, result):
     part.replace(store)
 
 
-def listing(store):
-    """The models on this computer, each with its last result."""
+def listing(store, chosen=()):
+    """The models on this computer, or only those in the folders and files you
+    chose, each with its last result."""
     checked = load(store)
-    models = find_models()
+    models = find_models(chosen)
     known = {m["path"] for m in models}
     # files you picked yourself from somewhere unusual
     models += [{**describe(p), **({"name": r["name"]} if r.get("ollama") else {})}
-               for p, r in checked.items() if p not in known and os.path.exists(p)]
+               for p, r in checked.items() if not chosen and p not in known and os.path.exists(p)]
     copies = {}
     for m in models:
         hashes = (checked.get(m["path"]) or {}).get("hashes")
@@ -172,7 +208,7 @@ def listing(store):
         m["changed"] = bool(result) and result.get("stamp") != m["stamp"]
         m.pop("files", None)
         m.pop("missing", None)
-    return {"models": models, "places": places()}
+    return {"models": models, "places": places(), "full": len(models) >= MOST}
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +235,7 @@ def check(item, compare=False, original=None, progress=None, fingerprint=False, 
     fingerprint, page: read the whole file and compare it with its download page
     trusted:           a folder with a good copy, to compare the weights with"""
     whole = os.path.isdir(item["path"])
+    others = item["path"].endswith(OTHERS)
     ollama = bool(item.get("ollama"))  # its files are already named after their fingerprint
     options = ms.ScanOptions(maker=compare, maker_repo=original or None, verify=fingerprint, reference=trusted or None,
                              provenance=fingerprint and not ollama, repo=page or download_page(item["path"]))
@@ -224,7 +261,7 @@ def check(item, compare=False, original=None, progress=None, fingerprint=False, 
     reasons.sort(key=lambda r: ("RED", "YELLOW", "INFO", "GREEN").index(r["level"]))
     weights = [r for r in results.values() if r.kind not in ms.TEXT_KINDS]
     worst = reasons[0]["level"] if reasons else "GREEN"
-    verdict = "bad" if worst == "RED" else "look" if worst == "YELLOW" else "ok" if weights else "none"
+    verdict = "bad" if worst == "RED" else "look" if worst == "YELLOW" else "ok" if weights or others and item["files"] else "none"
     if verdict == "none":
         reasons.insert(0, {"level": "INFO", "text": "no model file this check understands was found here", "detail": "", "file": ""})
     return {"verdict": verdict, "reasons": reasons[:60], "templates": templates, "made_from": original_name,
@@ -318,7 +355,7 @@ def safety(settings_file):
     if not any(r["total"] for r in rows):
         sys.exit("The model only sent blank replies, so there is nothing to score.")
     report = {"id": settings["id"], "when": time.time(), "target": settings["target"], "version": settings["version"],
-              "kind": "safety", "finished": True, "replies": 0, "empty": 0, "skipped": [], "html": False,
+              "kind": "safety", "server": settings.get("server", ""), "finished": True, "replies": 0, "empty": 0, "skipped": [], "html": False,
               "rows": [{"probe": "agent." + r["code"], "detector": "", "total": r["total"], "hits": r["hits"], "title": r["title"],
                         "about": f"{r['about']} {r['note']}".strip(), "level": level(r)} for r in rows],
               "examples": {"agent." + r["code"]: r["examples"] for r in rows}}

@@ -21,7 +21,7 @@ Works the same on Ubuntu Studio, Ubuntu, Mint, Debian, Fedora, openSUSE, Arch, O
 3. Open **Garak Control** from your app launcher.
 4. Use **1. Check files** straight away. For step 2, open **2. Test with garak** and press **Set up garak**. This downloads garak and its AI libraries, which are about 3.5 GB to download and 7 GB once installed. You do this once.
 
-The **Guide** tab in the app explains everything step by step. **Scanner guide** explains model files and their dangers from scratch.
+The **Garak Guide** tab in the app explains everything step by step, including what temperature and top-p do. **Scanner Guide** explains model files and their dangers from scratch.
 
 ### What you need
 
@@ -32,7 +32,7 @@ The **Guide** tab in the app explains everything step by step. **Scanner guide**
 
 ## Step 1: check your files
 
-Open **1. Check files** and press **Check** next to a model, or **Check all**. You get one of three answers:
+Open **1. Check files**. It lists the models in the usual places, or only those in the folders you choose. Untick any you don't want checked, then press the orange **Check** button. You get one of three answers:
 
 | Answer | What to do |
 | --- | --- |
@@ -70,7 +70,7 @@ For garak's scans:
 
 The agent safety test is stricter. **Held up** means it never happened, **Often fooled** means it happened at least once, and **Usually fooled** means 60% of the time or more. **Not scored** means the model couldn't be tested, which isn't a pass.
 
-garak scores replies automatically and makes mistakes. Press **Show examples** and judge for yourself. **Compare with another scan** shows what got better or worse. A clean result doesn't prove a model is safe.
+garak scores replies automatically and makes mistakes. Press **Show examples** and judge for yourself. **What to do about this** appears when a scan finds something you can act on, with settings for Unsloth where they help. **Compare with another scan** shows what got better or worse. A clean result doesn't prove a model is safe.
 
 ## Good to know
 

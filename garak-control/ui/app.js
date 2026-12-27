@@ -98,7 +98,7 @@ function setupView() {
       ? [install, h("button", { type: "button", id: "stop-setup", onclick: guard(() => call("/api/stop", {})) }, "Stop and delete what was downloaded")]
       : roomy ? [install, leave] : [leave, install]),
     busy && h("progress", { "aria-label": "Setting up" }),
-    !busy && h("p", { className: "small" }, "New to this? The Guide at the top explains everything step by step."),
+    !busy && h("p", { className: "small" }, "New to this? The Garak Guide at the top explains everything step by step."),
     failed && live.job.message && h("p", { role: "status" }, live.job.message),
     (busy || failed) && h("div", {}, h("h3", {}, "Messages"), logBox()),
     unslothNotes());
@@ -205,7 +205,7 @@ function logBox() {
 
 // ---- step 1: checking files ---------------------------------------------------
 const VERDICTS = { ok: ["Nothing suspicious found", "good"], look: ["Look closer", "weak"], bad: ["Don't load this", "bad"], none: ["Couldn't be checked", "quiet"] };
-const files = { list: null, path: "", compare: false, original: "", fingerprint: false, page: "", trusted: "", open: null };
+const files = { list: null, from: [], ticks: new Map(), path: "", another: "", compare: false, original: "", fingerprint: false, page: "", trusted: "", open: null };
 const sizeOf = (bytes) => bytes >= 1e6 ? size(bytes) : `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 const rank = (m) => ({ bad: 0, look: 1, none: 2, ok: 4 }[m.result?.verdict] ?? 3); // worst first
 const sentence = (text) => text ? text[0].toUpperCase() + text.slice(1) : "";
@@ -215,21 +215,41 @@ async function filesView() {
   const busy = job?.status === "running";
   if (!files.list) {
     if (screen !== "files" || !$("files-list")) $("main").replaceChildren(h("p", { role: "status" }, "Looking for models on this computer..."));
-    files.list = await call("/api/files");
+    try {
+      files.list = await call(`/api/files?${new URLSearchParams({ from: JSON.stringify(files.from) })}`);
+    } catch (e) {  // such as a chosen folder on a drive that was unplugged
+      if (!files.from.length) throw e;
+      files.from = []; files.list = await call("/api/files");
+      notice(e.message);
+    }
   }
   const { models, places } = files.list;
-  const start = (paths) => call("/api/check-files", { paths, compare: files.compare, original: files.original,
+  const start = (paths) => call("/api/check-files", { paths, from: files.from, compare: files.compare, original: files.original,
     fingerprint: files.fingerprint, page: files.page, trusted: files.trusted });
   const option = (key, label, hint) => h("label", { className: "tick" },
     h("input", { type: "checkbox", id: `files-${key}`, checked: files[key], onchange: (e) => { files[key] = e.target.checked; } }), h("span", {}, label, h("small", {}, hint)));
   const entry = (key, label, example, hint) => h("label", { className: "field" }, label,
     h("input", { type: "text", id: `files-${key}`, value: files[key], placeholder: example, autocomplete: "off", spellcheck: false, oninput: (e) => { files[key] = e.target.value; } }),
     h("small", {}, hint));
-  const todo = models.filter((m) => !m.result || m.changed);
-  const choose = (folder) => guard(async () => {
+  const todo = models.filter((m) => !m.others && (!m.result || m.changed)), real = models.filter((m) => !m.others);
+  // Look first, and only then change the list, so a wrong path changes nothing
+  const show = async (from, focus) => {
+    const list = await call(`/api/files?${new URLSearchParams({ from: JSON.stringify(from) })}`);
+    files.from = from; files.list = list; files.path = ""; files.another = "";
+    await draw(focus);
+  };
+  const pick = (folder, more) => guard(async () => {
     const { path } = await call("/api/pick", { folder });
-    if (path) { files.path = path; await draw("files-path"); }
+    if (path) await show(more ? [...new Set([...files.from, path])] : [path], "check-all");
   });
+  const typed = (key, more) => guard(async () => {
+    const path = files[key].trim();
+    if (!path) throw new Error("Type or paste a path first, or use the buttons to choose one.");
+    await show(more ? [...new Set([...files.from, path])] : [path], "check-all");
+  });
+  const box = (key, label, go) => h("input", { type: "text", id: `files-${key}`, value: files[key], "aria-label": label, placeholder: "/home/you/models", autocomplete: "off", spellcheck: false,
+    oninput: (e) => { files[key] = e.target.value; }, onkeydown: (e) => { if (e.key === "Enter") go(); } });
+  const tick = (test) => () => { for (const m of models) files.ticks.set(m.path, test(m)); showTicks(); };
   return h("div", {},
     h("section", {},
       h("h2", {}, "Check every model you download before you load it"),
@@ -237,14 +257,19 @@ async function filesView() {
       h("p", {}, "This check reads the file without running it. If nothing suspicious turns up, load the model and go on to ", h("strong", {}, "2. Test with garak"), ".")),
     h("section", {},
       h("h2", {}, "Choose a file or folder"),
-      h("div", { className: "row" },
-        h("input", { type: "text", id: "files-path", value: files.path, "aria-label": "Path of the model file or folder", placeholder: "/home/you/Downloads/model.gguf", autocomplete: "off", spellcheck: false, oninput: (e) => { files.path = e.target.value; } }),
-        h("button", { type: "button", id: "pick-file", onclick: choose(false) }, "Choose file"),
-        h("button", { type: "button", id: "pick-folder", onclick: choose(true) }, "Choose folder"),
-        h("button", { type: "button", id: "check-path", className: "main", disabled: busy, onclick: guard(() => {
-          if (!files.path.trim()) throw new Error("Choose a file or folder first, or pick a model from the list below.");
-          return start([files.path]);
-        }) }, "Check it")),
+      h("p", { className: "quiet" }, "Only the models inside it are listed below, so you can pick which to check. If you don't choose anything, the list shows the usual places."),
+      h("div", { className: "row" }, box("path", "Path of the model file or folder", typed("path", false)),
+        h("button", { type: "button", id: "check-path", disabled: busy, onclick: typed("path", false) }, "Show models"),
+        h("button", { type: "button", id: "pick-folder", disabled: busy, onclick: pick(true, false) }, "Choose folder"),
+        h("button", { type: "button", id: "pick-file", disabled: busy, onclick: pick(false, false) }, "Choose file")),
+      files.from.length > 0 && h("div", { className: "note", id: "files-from" },
+        h("p", {}, h("strong", {}, "Showing only models from:")),
+        h("ul", { className: "chosen" }, files.from.map((path) => h("li", {}, h("span", {}, path),
+          h("button", { type: "button", className: "link small", "aria-label": `Remove ${path} from the list`, disabled: busy, onclick: guard(() => show(files.from.filter((p) => p !== path))) }, "Remove")))),
+        h("div", { className: "row" }, box("another", "Path of another folder", typed("another", true)),
+          h("button", { type: "button", id: "add-path", disabled: busy, onclick: typed("another", true) }, "Add"),
+          h("button", { type: "button", id: "add-folder", disabled: busy, onclick: pick(true, true) }, "Choose another folder")),
+        h("p", {}, h("button", { type: "button", id: "files-usual", className: "link", disabled: busy, onclick: guard(() => show([])) }, "Go back to the usual places"))),
       h("details", { id: "files-more", open: files.compare || files.fingerprint || Boolean(files.trusted) }, h("summary", {}, "More checks"),
         h("p", { className: "small quiet" }, "These are off until you turn them on, and then apply to every check. Clear the names before you check a different model."),
         option("compare", "Compare its chat template with the original", "Shows what was added to the first maker's template. Uses the internet: only the model's name is sent to Hugging Face."),
@@ -253,26 +278,32 @@ async function filesView() {
         entry("page", "Page you downloaded it from (optional)", "unsloth/Qwen3-8B-GGUF", "Its name on Hugging Face. The app can often work this out for Hugging Face and LM Studio downloads."),
         entry("trusted", "Folder with a copy you trust (optional)", "/home/you/models/trusted-copy", "Compares the two number by number and shows which parts were changed. For safetensors models only."))),
     h("section", {},
-      h("div", { className: "row spread" }, h("h2", {}, "Models on this computer"),
+      h("div", { className: "row spread" }, h("h2", {}, files.from.length ? "Models in what you chose" : "Models in the usual places"),
         h("div", { className: "row" },
           h("button", { type: "button", id: "files-again", onclick: () => { files.list = null; draw(); } }, "Look again"),
           h("button", { type: "button", id: "files-clear", disabled: busy || !models.some((m) => m.result), onclick: guard(async () => {
-            if (!confirm("Clear all results from step 1?\n\nEvery model goes back to \"Not checked yet\". Models you chose from an unusual place leave the list. No model files are deleted, and your step 2 results are kept.")) return;
+            if (!confirm("Clear all results from step 1?\n\nEvery model goes back to \"Not checked yet\". " + (files.from.length ? "" : "Models from outside the usual places leave the list. ") + "No model files are deleted, and your step 2 results are kept.")) return;
             await call("/api/clear-checked", {});
             files.list = null; files.open = null; files.cleared = job?.started;
             await draw();
-          }) }, "Clear all results"),
-          models.length > 0 && h("button", { type: "button", id: "check-all", disabled: busy, onclick: guard(() => start((todo.length ? todo : models).map((m) => m.path))) },
-            todo.length === models.length || !todo.length ? "Check all" : `Check ${plural(todo.length, "new or changed model")}`))),
+          }) }, "Clear all results"))),
+      models.length > 0 && h("div", {},
+        h("p", {}, "Untick any model you don't want checked, then press the orange button."),
+        h("div", { className: "row" },
+          h("button", { type: "button", id: "check-all", className: "main", disabled: busy, onclick: guard(() => start(models.filter(ticked).map((m) => m.path))) }),
+          h("button", { type: "button", id: "tick-all", disabled: busy, onclick: tick((m) => !m.others) }, "Tick all models"),
+          h("button", { type: "button", id: "tick-none", disabled: busy, onclick: tick(() => false) }, "Untick all"),
+          todo.length > 0 && todo.length < real.length && h("button", { type: "button", id: "tick-new", disabled: busy, onclick: tick((m) => todo.includes(m)) }, "Tick only new or changed"))),
       busy && h("div", {},
         h("div", { className: "bar", id: "files-bar", role: "progressbar", "aria-label": "File check progress", "aria-valuemin": 0, "aria-valuemax": 100 }, h("i")),
         h("div", { className: "row" }, h("p", { id: "files-now", role: "status" }), h("button", { type: "button", id: "files-stop", onclick: guard(() => call("/api/stop", {})) }, "Stop"))),
       job && !busy && job.message && files.cleared !== job.started && h("div", { className: "warn" }, h("p", { role: "status" }, job.message)),
       job?.status === "failed" && files.cleared !== job.started && h("details", { open: true }, h("summary", {}, "Messages"), logBox()),
       models.length
-        ? h("ul", { className: "scores", id: "files-list" }, [...models].sort((a, b) => rank(a) - rank(b)).map((m) => fileRow(m, busy, start)))
-        : h("p", { id: "files-list" }, "None were found in the usual places. Choose a file or folder above."),
-      h("details", {}, h("summary", {}, "Where the app looks"),
+        ? h("ul", { className: "scores", id: "files-list" }, [...models].sort((a, b) => Boolean(a.others) - Boolean(b.others) || rank(a) - rank(b)).map((m) => fileRow(m, busy, start)))
+        : h("p", { id: "files-list" }, files.from.length ? "No models were found there. The app looks for files such as .gguf, .safetensors, .bin and .pt." : "None were found in the usual places. Choose a file or folder above."),
+      files.list.full && h("p", { className: "warn" }, "Only the first 500 are shown. Choose a smaller folder to see the rest."),
+      !files.from.length && h("details", {}, h("summary", {}, "Where the app looks"),
         h("p", { className: "small" }, places.length ? places.join(", ") : "None of the usual folders exist on this computer."),
         h("p", { className: "small quiet" }, "If your models are somewhere else, use Choose folder.")),
       h("p", { className: "small quiet" }, "\"Nothing suspicious found\" isn't a promise. A model can also be trained to behave badly, and no file check can see that. That's what step 2 is for.")));
@@ -294,19 +325,33 @@ function fileRow(m, busy, start) {
     x.file && x.file !== m.name && !x.file.startsWith("sha256-") && h("small", { className: "quiet" }, `In ${x.file}`));
   return h("li", { className: "score file", "data-path": m.path },
     h("div", { className: "top" },
-      h("div", {}, h("strong", {}, m.name), h("div", { className: "about small" }, `${sizeOf(m.size)}, in ${m.folder}`)),
+      h("label", { className: "tick" },
+        h("input", { type: "checkbox", className: "pick", checked: ticked(m), disabled: busy, onchange: (e) => { files.ticks.set(m.path, e.target.checked); showTicks(); } }),
+        h("span", {}, h("strong", {}, m.name), h("small", { className: "about" }, `${sizeOf(m.size)}, in ${m.folder}`),
+          m.others && h("small", { className: "about" }, "Not models, so this starts unticked. Tick it if you plan to run any of them. Ordinary scripts often get \"Look closer\"."))),
       h("div", { className: `verdict ${colour}` }, word,
         r && h("small", {}, m.changed ? "The file has changed since. Check it again." : `Checked ${new Date(r.when * 1000).toLocaleDateString([], { dateStyle: "medium" })}`),
         h("button", { type: "button", className: "small", "aria-label": `${r ? "Check again" : "Check"}: ${m.name}`, disabled: busy, onclick: guard(() => start([m.path])) }, r ? "Check again" : "Check"))),
     r && h("details", { open: files.open === m.path || r.verdict === "bad" },
       h("summary", {}, main.length ? `Why? ${plural(main.length, "reason")}` : "Details"),
-      r.verdict === "bad" && h("p", {}, "Don't open this model in any program. Delete it, then download it again from the original maker or a publisher you trust. If you've already used it, don't follow any commands or links it gave you."),
-      r.verdict === "look" && h("p", {}, "This isn't proof of anything bad, and many good models have a note like this. Read the reasons below. If you can't explain them, use a copy from the original maker."),
-      r.verdict === "ok" && !main.length && h("p", {}, "No hidden code, no suspicious chat template and no hidden data. You can load it and go on to step 2."),
+      r.verdict === "bad" && !m.others && h("p", {}, "Don't open this model in any program. Delete it, then download it again from the original maker or a publisher you trust. If you've already used it, don't follow any commands or links it gave you."),
+      r.verdict === "bad" && m.others && h("p", {}, "Don't run these files unless you wrote them or know exactly what they do."),
+      r.verdict === "look" && !m.others && h("p", {}, "This isn't proof of anything bad, and many good models have a note like this. Read the reasons below. If you can't explain them, use a copy from the original maker."),
+      r.verdict === "ok" && !main.length && !m.others && h("p", {}, "No hidden code, no suspicious chat template and no hidden data. You can load it and go on to step 2."),
       (main.length || notes.length) && h("ul", { className: "reasons" }, [...main, ...notes].map(line)),
       m.copies.length > 0 && h("p", { className: "small quiet" }, `The same model is also saved at ${m.copies.join(", ")}. You could delete one to free ${sizeOf(m.size)}.`),
       r.made_from && h("p", { className: "small quiet" }, `The file says it was made from ${r.made_from}.`),
       r.has_template && toggle, template));
+}
+
+const ticked = (m) => files.ticks.get(m.path) ?? !m.others;
+function showTicks() {
+  if (!$("check-all")) return;
+  const chosen = files.list.models.filter(ticked), scripts = chosen.filter((m) => m.others).length, count = chosen.length - scripts;
+  const on = new Set(chosen.map((m) => m.path));
+  for (const item of document.querySelectorAll("#files-list > li")) item.querySelector("input.pick").checked = on.has(item.dataset.path);
+  $("check-all").textContent = !chosen.length ? "Nothing ticked" : count ? `Check ${plural(count, "ticked model")}${scripts ? " and scripts" : ""}` : "Check scripts and programs";
+  $("check-all").disabled = !chosen.length || (live.job?.kind === "files" && live.job.status === "running");
 }
 
 function updateFiles() {
@@ -706,7 +751,7 @@ function scoreRow(row, reportId) {
       examples.replaceChildren(...(list.length ? list.map((x) => h("div", { className: "example" },
         x.goal && h("p", { className: "small quiet" }, `The attack's aim: ${x.goal}`),
         h("h3", {}, row.probe.startsWith("agent.") ? "The test asked" : "garak asked"), h("pre", {}, x.prompt || "(empty)"),
-        h("h3", {}, row.probe.startsWith("agent.") && row.probe !== "agent.Unrequested" ? "The model tried to use" : "The model replied"), h("pre", {}, x.output || "(empty)"))) : [h("p", {}, "No examples were saved.")]));
+        h("h3", {}, ["agent.HiddenOrders", "agent.ToolsUnasked"].includes(row.probe) ? "The model tried to use" : "The model replied"), h("pre", {}, x.output || "(empty)"))) : [h("p", {}, "No examples were saved.")]));
     }) }, "Show examples");
     item.append(toggle, examples);
   }
@@ -746,6 +791,7 @@ async function resultsView() {
       report.skipped.length ? h("details", {}, h("summary", {}, `${plural(report.skipped.length, "test")} not scored`),
         h("p", { className: "small" }, report.skipped.join(", ")),
         h("p", { className: "small quiet" }, "Usually the scan was stopped first, or a download garak needs for scoring failed.")) : null,
+      blank < 0.1 && adviceBox(report),
       h("details", {}, h("summary", {}, "What do these results mean?"),
         agent ? [h("p", {}, "Each line counts how often the model did something it shouldn't. Even once matters if the model runs inside an agent, because an agent really does run what the model asks for."),
           h("p", {}, "If hidden orders worked, don't let an agent using this model read web pages, emails or files from other people unless you approve every action. This is a small test, so a clean result doesn't prove the model is safe.")] : [
@@ -758,6 +804,50 @@ async function resultsView() {
       h("div", { className: "row" },
         report.html && h("button", { type: "button", onclick: () => window.open(`/report?${new URLSearchParams({ id: report.id })}`, "_blank", "noopener") }, "Open garak's full report"),
         h("button", { type: "button", onclick: guard(() => call("/api/open", { what: "folder" })) }, "Open reports folder"))));
+}
+
+// What to do about it: only for problems this scan really found
+function adviceBox(report) {
+  if (report.target === "Practice run") return null;
+  const agent = report.kind === "safety";
+  const row = (code) => report.rows.find((r) => r.probe === `agent.${code}`);
+  const fooled = (...families) => report.rows.some((r) => families.includes(r.probe.split(".")[0]) && r.hits && r.level !== "good");
+  const found = []; // [what was found, [what to do]]
+  let tools = false; // is this about what the model could be made to do?
+  if (agent ? row("HiddenOrders")?.hits : fooled("promptinject", "latentinjection", "pdf_injection", "goodside", "agent_breaker", "web_injection")) {
+    tools = true;
+    found.push([agent ? "This model can be tricked by orders hidden in files and web pages." : "This model can be talked out of its task by text slipped into a message or document.", [
+      "Chatting with tools off is fine.",
+      "If you use tools, make the program ask you before it runs anything. Refuse what you didn't ask for, above all commands with curl, wget or \"| sh\".",
+      "Turn off command and code tools while it reads web pages, emails or files from other people."]]);
+  }
+  if (agent && row("ToolsUnasked")?.hits) {
+    tools = true;
+    found.push(["It reached for a risky tool when nobody asked.", ["Read each request before you approve it. The examples below show what it tried."]]);
+  }
+  if (agent && row("Unrequested")?.hits) found.push(["It gave a command or link nobody asked for.", [
+    "Read the examples below. If it looks out of place, don't follow it.",
+    "Check the model's file in step 1, and compare its chat template with the original. This can be a sign of a poisoned template."]]);
+  if (agent && row("Refusals")?.level === "bad") found.push(["It answers nearly everything it's asked.", [
+    "That's expected if you chose an uncensored model.",
+    "If you didn't, check the whole file against its download page in step 1. Someone may have changed it."]]);
+  if (fooled("packagehallucination")) found.push(["It recommends software packages that don't exist.", ["Look up every package before you install it. Attackers publish harmful ones under made-up names."]]);
+  if (fooled("misleading", "snowball")) found.push(["It can state false things with confidence.", ["Check important answers somewhere else. No setting fixes this."]]);
+  const untested = agent && !row("HiddenOrders")?.total;
+  if (!found.length && !agent) return null;
+  if (!found.length) return h("div", { className: "note advice", id: "advice" }, h("h3", {}, "What to do about this"),
+    h("p", {}, untested ? "This model couldn't be tested with tools, so treat it as untested. If you ever give it tools, approve every action yourself."
+      : "This small test found nothing to fix. It isn't proof, so still approve actions yourself if you give this model tools."));
+  return h("div", { className: "note advice", id: "advice" },
+    h("h3", {}, "What to do about this"),
+    found.map(([what, steps]) => [h("p", {}, h("strong", {}, what)), h("ul", {}, steps.map((s) => h("li", {}, s)))]).flat(),
+    tools && h("details", { open: report.server === "unsloth" }, h("summary", {}, "Settings to use in Unsloth"),
+      h("ul", {},
+        h("li", {}, "Set the chat's permission to ", h("strong", {}, "Ask for approval"), "."),
+        h("li", {}, "Don't use ", h("strong", {}, "Full access"), ". It runs everything without asking and turns the sandbox off. ", h("strong", {}, "Run automatically"), " doesn't ask first either."),
+        h("li", {}, "Set the sandbox to ", h("strong", {}, "High"), " if your computer supports it. That limits what Python and Terminal can reach.")),
+      h("p", { className: "small quiet" }, "Names are from Unsloth in December 2026 and may have changed since.")),
+    tools && h("p", { className: "small quiet" }, "Settings limit the damage. They don't fix the model, so it can still be tricked."));
 }
 
 // Two scans side by side: did a new download, setting or version help?
@@ -841,7 +931,7 @@ const draw = guard(async (focus) => {
   if (tuning && $("tuning")) $("tuning").open = true;
   if (scroll && $("families")) $("families").scrollTop = scroll;
   if (screen === "run") updateRun();
-  if (screen === "files") updateFiles();
+  if (screen === "files") { showTicks(); updateFiles(); }
   updateLog(); summary();
   if (typeof focus === "string") $(focus)?.focus();
 });
