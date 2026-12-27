@@ -150,7 +150,11 @@
 <h3>What it needs</h3>
 <p>A 64-bit Intel, AMD or ARM computer, Python 3.9 or newer, and a Linux release from about 2020 or later. garak's AI libraries don't work on Alpine Linux or other systems without glibc. NixOS needs extra setup.</p>
 <h3>Update garak</h3>
-<p>Close the app and delete the folder <code>~/.local/share/garak-control/venv</code>. Open the app and press <strong>Set up garak</strong> again.</p>
+<p>Press <strong>Updates</strong> at the top of the app. It checks for a new release of garak, and nothing is installed until you press <strong>Update</strong>.</p>
+<p>New versions of garak sometimes change how they work, so the app keeps your old one until the new one passes a practice scan. If it fails, you stop it, or the power goes out, you go back to the version you had. Any new tests appear on the Scan page by themselves.</p>
+<p>Garak's tests and scoring can change between versions, so compare scans made with the same version.</p>
+<h3>Update Garak Control</h3>
+<p>Unzip the new version and run <code>sh install.sh</code>. Your garak setup and scan results are kept.</p>
 <h3 id="remove">Remove the app</h3>
 <p>Press the red <strong>Uninstall</strong> button at the top of the app. It shows how much space you'll get back, and has a checkbox to delete your scan results too. Nothing is removed until you confirm.</p>
 <p><strong>On Omarchy, don't use Uninstall in the app panel.</strong> It removes only the icon and leaves everything else, about 7 GB, on your drive. If you already used it, run <code>garak-control --uninstall</code> in a terminal to finish the job, or <code>sh install.sh</code> to get the icon back.</p>

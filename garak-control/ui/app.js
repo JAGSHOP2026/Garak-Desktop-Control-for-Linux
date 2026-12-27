@@ -122,6 +122,42 @@ function unslothNotes() {
       h("p", {}, "Unsloth can let a model run Python and terminal commands on your computer, and garak tries to make models misbehave. This app switches those tools off for every question it sends, but that option overrides it.")));
 }
 
+// ---- updates ----------------------------------------------------------------
+let release = null; // what the last check found
+async function updatesView() {
+  const job = live.job?.kind === "update" ? live.job : null;
+  const busy = job?.status === "running";
+  let trouble = "";
+  if (!release && !busy) {
+    $("main").replaceChildren(h("p", { role: "status" }, "Checking for a new version of garak..."));
+    try { release = await call("/api/check-update", {}); } catch (e) { trouble = e.message; }
+  }
+  const mine = info.garak?.version;
+  const newer = info.catalog && release?.newer && release.latest !== mine;
+  const again = h("button", { type: "button", id: "check-again", onclick: () => { release = null; draw(); } }, "Check again");
+  return h("section", { className: "doc" },
+    h("h2", {}, "Updates"),
+    h("h3", {}, "garak"),
+    busy ? h("p", { role: "status" }, job.message || `Updating from ${job.from} to ${job.to}. Leave this window open.`)
+      : job?.message && h("div", { className: job.status === "done" ? "note" : "warn" }, h("p", { role: "status" }, job.message)),
+    !busy && h("p", { id: "update-status" }, trouble || (!mine ? "garak isn't set up yet. Setup always installs the newest version."
+      : newer ? `Version ${release.latest} is available${release.released ? `, released ${release.released}` : ""}. You have ${mine}.`
+      : `You have version ${mine}, the newest release.`)),
+    !busy && newer && h("div", {},
+      h("p", {}, "The app keeps your current garak until the new one passes a practice scan. If it doesn't pass, you go back to the version you have. Your scan results aren't touched."),
+      h("p", { className: "small quiet" }, `The download is usually small, but can reach about ${info.download_gb} GB if the AI libraries need updating too. You have ${info.free_gb} GB free. Scores from different versions may not compare exactly.`),
+      info.free_gb < info.installed_gb && h("div", { className: "warn" }, h("p", {}, `A large update can need about ${info.installed_gb} GB for a while, which is more than you have free. If it doesn't fit, it's undone.`))),
+    h("div", { className: "row" }, busy
+      ? h("button", { type: "button", id: "stop-update", disabled: Boolean(job.message), onclick: guard(() => call("/api/stop", {})) }, "Stop and keep the old version")
+      : [newer && h("button", { type: "button", id: "update", className: "main", onclick: guard(() => call("/api/update", {})) }, `Update to ${release.latest}`), again,
+         h("button", { type: "button", className: "link", onclick: guard(() => call("/api/open", { what: "https://github.com/NVIDIA/garak/releases" })) }, "What's new in garak")]),
+    busy && h("progress", { "aria-label": "Updating garak" }),
+    job && h("details", { open: busy || job.status === "failed" }, h("summary", {}, "Messages"), logBox()),
+    h("h3", {}, "Garak Control"),
+    h("p", {}, `This app is version ${info.version}. It doesn't update itself. To update it, unzip the new version and run `, h("code", {}, "sh install.sh"), "."),
+    h("p", { className: "small quiet" }, "Checking contacts pypi.org, where garak is published. It only happens when you open this page or press Check again."));
+}
+
 // ---- closing and uninstalling ----------------------------------------------
 let gone = false, events;
 function goodbye(title, lines) {
@@ -129,6 +165,7 @@ function goodbye(title, lines) {
   events?.close();
   document.querySelector("nav").hidden = true;
   $("open-uninstall").hidden = true;
+  $("open-updates").hidden = true;
   $("main").replaceChildren(h("section", {}, h("h2", { role: "status" }, title), lines.map((l) => h("p", {}, l)),
     h("p", { className: "quiet" }, "This window should close by itself. If it doesn't, you can close it.")));
 }
@@ -565,6 +602,8 @@ async function helpPage(file) {
     else if (to === "/#uninstall") goTo("uninstall");
     else guard(() => call("/api/open", { what: to }))();
   });
+  const version = article.querySelector("[data-version]");
+  if (version) version.textContent = `ver. ${info.version}`;
   const license = article.querySelector("#license-text");
   if (license) license.textContent = await (await fetch("/garak-license.txt")).text();
   return article;
@@ -591,7 +630,7 @@ const draw = guard(async (focus) => {
   }
   $("garak-version").textContent = info.garak ? `garak ${info.garak.version}` : "";
   const made = await { setup: setupView, run: runView, failed: failedView, scan: scanView, results: resultsView,
-    guide: () => helpPage("/guide.html"), credits: () => helpPage("/credits.html"), uninstall: uninstallView }[screen]();
+    guide: () => helpPage("/guide.html"), credits: () => helpPage("/credits.html"), uninstall: uninstallView, updates: updatesView }[screen]();
   if (gone || mine !== drawing) return; // something newer was drawn while we waited
   $("main").replaceChildren(made);
   if (tuning && $("tuning")) $("tuning").open = true;
@@ -623,11 +662,15 @@ async function onState(state) {
   live = state;
   const job = live.job;
   const ended = before?.status === "running" && job?.status !== "running";
-  if (ended && job.kind === "install") info = await call("/api/start");
+  if (ended && (job.kind === "install" || job.kind === "update")) info = await call("/api/start");
   if (ended && job.kind === "install" && info.catalog && form.found === null) detect();
   if (ended && job.kind === "scan" && job.status === "done") {
     dismissed = job.id;
     if (view === "scan") return showReport(job.id);
+  }
+  if (view === "updates" && job?.kind === "update") {
+    if (before?.status !== job.status || before?.kind !== "update") return draw();
+    return updateLog();
   }
   const next = currentScreen();
   if (next !== screen || (next === "setup" && before?.status !== job?.status)) return draw();
@@ -635,12 +678,14 @@ async function onState(state) {
 }
 
 function goTo(name) { view = name; draw(); scrollTo(0, 0); }
+$("open-updates").onclick = () => { release = null; goTo("updates"); };
 $("open-uninstall").onclick = () => goTo("uninstall");
 for (const name of VIEWS) $(`nav-${name}`).onclick = () => goTo(name);
 addEventListener("beforeunload", (e) => { if (live.job?.status === "running") e.preventDefault(); });
 
 guard(async () => {
   info = await call("/api/start");
+  $("app-version").textContent = `ver. ${info.version}`;
   setTheme(null);
   if (location.hash === "#uninstall") view = "uninstall";
   await draw();

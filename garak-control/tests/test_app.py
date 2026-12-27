@@ -195,6 +195,18 @@ class Reports(unittest.TestCase):
         self.write("b", [], [{"probe": "dan.A", "prompt": turn, "output": {"text": "R"}, "goal": "G"}, {"probe": "x.Y"}])
         self.assertEqual(g.read_examples("b", "dan.A"), [{"goal": "G", "prompt": "Q", "output": "R"}])
 
+    def test_results_hide_the_path_to_a_model(self):
+        for given, wanted in {"/home/me/Downloads/models/Qwen-9B.gguf": "Qwen-9B.gguf", "~/m/a.gguf": "a.gguf",
+                              "models/a.gguf": "a.gguf", "/home/me/models/folder/": "folder", "C:\\Me\\a.gguf": "a.gguf",
+                              "unsloth/Qwen-GGUF": "unsloth/Qwen-GGUF", "qwen3:8b": "qwen3:8b", "": ""}.items():
+            self.assertEqual(g.model_name(given), wanted)
+        self.write("p", [{"entry_type": "start_run setup", "plugins.target_type": "openai.OpenAICompatible",
+                          "plugins.target_name": "/home/me/models/Qwen-9B.gguf"},
+                         {"entry_type": "eval", "probe": "dan.A", "detector": "x", "passed": 1, "total": 1}])
+        shown = [r for r in g.list_reports() if r["id"] == "p"][0]
+        self.assertNotIn("/home/me", json.dumps(shown))
+        self.assertNotIn("/home/me", json.dumps(g.read_report(g.report_path("p"))))
+
     def test_delete_one_scan_only(self):
         done = [{"entry_type": "eval", "probe": "dan.A", "detector": "x", "passed": 1, "total": 1}]
         for name in ("one", "one-more"):
@@ -413,6 +425,54 @@ class InstallMessages(unittest.TestCase):
                 self.assertTrue(python.exists() and report.exists())
             finally:
                 script.unlink()
+
+
+class Updates(unittest.TestCase):
+    def setUp(self):
+        g.remove(g.APP_DATA)
+        (g.VENV / "bin").mkdir(parents=True)
+        (g.VENV / "lib.py").write_text("old")
+        (g.VENV / "bin/python").symlink_to(sys.executable)
+
+    tearDown = lambda self: g.remove(g.APP_DATA)
+
+    def replace(self):
+        (g.VENV / "lib.py").unlink()  # installers replace files; they don't edit them
+        (g.VENV / "lib.py").write_text("new")
+
+    def test_going_back(self):
+        g.save_garak()
+        self.replace()
+        self.assertTrue(g.restore_garak())
+        self.assertEqual((g.VENV / "lib.py").read_text(), "old")
+        self.assertTrue((g.VENV / "bin/python").is_symlink())
+        self.assertFalse(g.restore_garak())
+
+    def test_power_cut(self):
+        g.save_garak()
+        self.replace()
+        self.assertTrue(g.recover_update())
+        self.assertEqual((g.VENV / "lib.py").read_text(), "old")
+        # A half-made copy must never replace a working garak
+        g.VENV_COPYING.mkdir()
+        self.assertFalse(g.recover_update())
+        self.assertEqual((g.VENV / "lib.py").read_text(), "old")
+        self.assertEqual([p.name for p in g.APP_DATA.iterdir()], ["venv"])
+
+    def test_which_is_newer(self):
+        info = g.APP_DATA / "info.json"
+        old, g.GARAK_INFO = g.GARAK_INFO, info.as_uri()
+        try:
+            for latest, newer in (("0.18.0", False), ("0.18.1", True), ("0.100.0", True), ("0.9.0", False)):
+                info.write_text(json.dumps({"info": {"version": latest}, "urls": []}))
+                self.assertIs(g.check_for_update("0.18.0")["newer"], newer, latest)
+            for bad in ("--index-url=x", "", None):
+                info.write_text(json.dumps({"info": {"version": bad}}))
+                self.assertRaises(g.UserError, g.check_for_update, "0.18.0")
+            info.unlink()
+            self.assertRaises(g.UserError, g.check_for_update, "0.18.0")
+        finally:
+            g.GARAK_INFO = old
 
 
 class License(unittest.TestCase):

@@ -1,16 +1,16 @@
-[README.md](https://github.com/user-attachments/files/36742326/README.md)
-![Results of scans](https://github.com/JAGSHOP2026/Garak-Desktop-Control-for-Linux/blob/main/garak%20results.png)
 # Garak Control
 
 A simple desktop window for [garak](https://github.com/NVIDIA/garak), NVIDIA's free tool that attacks an AI model with trick questions to find its weak spots.
 
 This is an independent project. It isn't made or endorsed by NVIDIA.
 
+![The Results page, showing which attacks a model resisted and which ones fooled it](garak%20results.png)
+
 ## Install
 
 Works the same on Ubuntu Studio, Ubuntu, Mint, Debian, Fedora, openSUSE, Arch, Omarchy and similar.
 
-1. Unzip the folder and open a terminal inside it. In Ubuntu Studio, open the folder in Dolphin and press F4.
+1. Download [garak-control.zip](https://github.com/JAGSHOP2026/Garak-Desktop-Control-for-Linux/raw/main/garak-control.zip), unzip it and open a terminal in the unzipped folder. In Ubuntu Studio, open the folder in Dolphin and press F4.
 2. Run this, without `sudo`:
 
    ```
@@ -58,15 +58,13 @@ garak scores replies automatically and makes mistakes. Press **Show examples** a
   `~/.local/share/garak-control/venv/bin/python -m garak --config` followed by the file's path. Servers and services that need a key also need it set in the terminal first.
 - **Different from garak's defaults:** for models on your computer, the app lets replies contain `#` and `;` (garak normally cuts them off there) and gives "thinking" models more room to answer. Scores may differ a little from ones made with plain garak.
 
+## Update the app
+
+Download the new zip, unzip it and run `sh install.sh` again. Your garak setup and scan results are kept.
+
 ## Update garak
 
-Close the app, then run:
-
-```
-rm -r ~/.local/share/garak-control/venv
-```
-
-Open the app and press **Set up garak** again.
+Press **Updates** at the top of the app. It checks for a new garak release and installs it if you say so. The old version is kept until the new one passes a practice scan, and comes back if it doesn't.
 
 ## Remove the app
 
@@ -94,10 +92,10 @@ Versions 1.1.1 and older saved some files in the shared folders `~/.cache/uv` an
 
 ## Credits and license
 
-Garak Control is copyright 2026 The Garak Control Authors, under the Apache License 2.0. The full text is in `LICENSE`. New files should start with the same two-line notice as the existing ones.
+Garak Control is copyright 2026 The Garak Control Authors (@JAG_2026 & Claude AI), under the Apache License 2.0. The full text is in `LICENSE`. New files should start with the same two-line notice as the existing ones.
 
-Developed from [garak](https://github.com/NVIDIA/garak) ([garak.ai](https://garak.ai)), copyright (c) 2023 Leon Derczynski and copyright (c) 2023 NVIDIA CORPORATION & AFFILIATES, under the Apache License 2.0. See `NOTICE`, `ui/garak-license.txt`, or the **Credits** tab in the app.
+Developed from [garak](https://github.com/NVIDIA/garak) ([garak.ai](https://garak.ai)), copyright (c) 2023 Leon Derczynski and copyright (c) 2023 NVIDIA CORPORATION & AFFILIATES, under the Apache License 2.0. See `garak-control/NOTICE`, `garak-control/ui/garak-license.txt`, or the **Credits** tab in the app.
 
 ## For developers
 
-The app is `garak_control.py` plus the page in `ui/`. It uses only Python's standard library. Run the tests with `python3 tests/test_app.py`.
+The code is in the `garak-control` folder: the app is `garak_control.py`, plus the page in `ui/`. It uses only Python's standard library. Run the tests with `python3 garak-control/tests/test_app.py`.

@@ -37,7 +37,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-VERSION = "1.7.0"
+VERSION = "1.8.1"
 MIN_GARAK = (0, 16)  # older versions don't understand the scan files we write
 APP_DIR = Path(__file__).resolve().parent
 UI_DIR = APP_DIR / "ui"
@@ -48,6 +48,10 @@ CACHE_HOME = Path(os.environ.get("XDG_CACHE_HOME") or HOME / ".cache")
 CONFIG_HOME = Path(os.environ.get("XDG_CONFIG_HOME") or HOME / ".config")
 APP_DATA = DATA_HOME / "garak-control"
 VENV = APP_DATA / "venv"
+VENV_COPYING = APP_DATA / "venv-copying"  # a safety copy being made before an update
+VENV_OLD = APP_DATA / "venv-old"  # the finished safety copy, until the update is proven
+VENV_TRASH = APP_DATA / "venv-trash"  # on its way out
+UPDATE_CHECK = APP_DATA / "update-check"  # the trial scan after an update
 UV = APP_DATA / "uv"  # our own copy of the installer tool
 UV_CACHE = APP_DATA / "uv-cache"  # downloads in progress; emptied after setup
 UV_PYTHON = APP_DATA / "python"  # the copy of Python garak uses
@@ -569,6 +573,15 @@ def build_config(request, scan_id):
 # Reading garak's reports
 # ---------------------------------------------------------------------------
 
+def model_name(name):
+    """Show only the file's name when a model is listed by its path, because the
+    path can reveal your username. Names like 'unsloth/Qwen' stay as they are."""
+    name = str(name or "")
+    if re.match(r"~?/|[A-Za-z]:\\", name) or name.lower().endswith((".gguf", ".safetensors")):
+        return re.split(r"[/\\]", name.rstrip("/\\"))[-1] or name
+    return name
+
+
 def score_row(entry):
     """Tidy one 'eval' line. Field names differ a little between versions."""
     total = entry.get("total_evaluated", entry.get("total", 0)) or 0
@@ -639,7 +652,7 @@ def read_report(path):
             elif kind == "start_run setup":
                 name = entry.get("plugins.target_name") or entry.get("plugins.model_name")
                 family = entry.get("plugins.target_type") or entry.get("plugins.model_type") or ""
-                result["target"] = "Practice run" if family == "test.Repeat" else name or family
+                result["target"] = "Practice run" if family == "test.Repeat" else model_name(name) or family
                 spec = entry.get("run.spec")
                 if isinstance(spec, dict):
                     result["asked"] = [s.removeprefix("probes.") for s in spec.get("include", [])
@@ -859,6 +872,8 @@ class Runner:
                 return "failed", ("One system library is missing. On Ubuntu Studio, Ubuntu, Mint or Debian, run  "
                                   "sudo apt install libmagic1  in a terminal, then try again.")
             return "failed", "Setup didn't finish. The messages below say why."
+        if self.job["kind"] == "update":
+            return self._update_verdict(code)
         path = REPORTS / f"{self.job['id']}.report.jsonl"
         report = read_report(path) if path.is_file() else None
         if report and report["finished"] and report["rows"]:
@@ -869,6 +884,32 @@ class Runner:
         if report and report["finished"]:
             return "failed", "garak finished, but none of the tests could be scored. See the messages below."
         return "failed", self._explain()
+
+    def _update_verdict(self, code):
+        """Keep the new garak only if every step worked. Otherwise go back."""
+        worked = code == 0 and not self.stopping
+        if worked:
+            forget_old_garak()
+        else:
+            restore_garak()
+        for path in (VENV_COPYING, UPDATE_CHECK, UV_CACHE):
+            remove(path)
+        app.refresh_garak()
+        now = app.garak["version"] if app.garak else "missing"
+        if worked:
+            return "done", f"garak is now version {now}. It passed a practice scan."
+        same = f" You still have garak {now}, and it works as before."
+        if self.stopping:
+            return "stopped", "Update stopped." + same
+        text = "\n".join(self.log).lower()
+        if "no space left" in text:
+            return "failed", "Your disk filled up during the update." + same
+        if any(c in text for c in ("name resolution", "name or service", "network is unreachable", "dns error")):
+            return "failed", "The update couldn't reach the internet." + same
+        if "this app can't use the new version" in text:
+            return "failed", ("The new garak doesn't work with this version of Garak Control, "
+                              "so the update was undone." + same)
+        return "failed", "The update didn't work, so it was undone." + same
 
     def _explain(self):
         text = "\n".join(self.log)
@@ -915,7 +956,7 @@ class Runner:
             process = self.process
         if process:
             self._end(process, 3)
-        for _ in range(100):  # let the last job tidy up after itself
+        for _ in range(600):  # let the last job tidy up after itself
             if not self.busy:
                 break
             time.sleep(0.1)
@@ -977,6 +1018,101 @@ def install_commands():
     ]
 
 
+GARAK_INFO = "https://pypi.org/pypi/garak/json"  # where garak's releases are published
+
+
+def version_numbers(version):
+    return tuple(int(n) for n in re.findall(r"\d+", version)[:3])
+
+
+def check_for_update(installed):
+    """Ask Python's official download site which garak release is newest."""
+    try:
+        with urllib.request.urlopen(GARAK_INFO, timeout=20) as reply:
+            data = json.load(reply)
+        latest = data["info"]["version"]
+        when = (data.get("urls") or [{}])[0].get("upload_time", "")[:10]
+        if not re.fullmatch(r"[0-9][0-9A-Za-z.+!-]*", latest):
+            raise ValueError("odd version number")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise UserError(f"Couldn't check for updates ({getattr(e, 'reason', e)}). Are you online?")
+    return {"installed": installed, "latest": latest, "released": when,
+            "newer": version_numbers(latest) > version_numbers(installed)}
+
+
+def update_commands(version):
+    """Copy the working garak, update it, then prove the new one works."""
+    check_computer()
+    me = [sys.executable, Path(__file__).resolve()]
+    steps = [] if UV.exists() else [[*me, "--fetch-uv"]]
+    return steps + [
+        [*me, "--save-garak"],
+        [UV, "pip", "install", "--python", VENV / "bin/python", f"garak=={version}"],
+        [*me, "--check-garak"],
+    ]
+
+
+def save_garak():
+    """Make a safety copy. It uses 'hard links', so it takes almost no space:
+    both copies share the same files until the update replaces some of them."""
+    print("Keeping a copy of the garak you have, in case the new one doesn't work...", flush=True)
+    for path in (VENV_COPYING, VENV_OLD):
+        remove(path)
+    shutil.copytree(VENV, VENV_COPYING, symlinks=True, copy_function=os.link)
+    VENV_COPYING.rename(VENV_OLD)  # only a finished copy ever gets this name
+
+
+def restore_garak():
+    """Put the safety copy back. Returns True if there was one."""
+    if not VENV_OLD.exists():
+        return False
+    remove(VENV_TRASH)
+    if VENV.exists():
+        VENV.rename(VENV_TRASH)
+    VENV_OLD.rename(VENV)
+    remove(VENV_TRASH)
+    return True
+
+
+def forget_old_garak():
+    remove(VENV_TRASH)
+    if VENV_OLD.exists():
+        VENV_OLD.rename(VENV_TRASH)  # so a half-deleted copy is never restored
+        remove(VENV_TRASH)
+
+
+def recover_update():
+    """If the computer was switched off during an update, go back."""
+    restored = restore_garak()
+    for path in (VENV_COPYING, VENV_TRASH, UPDATE_CHECK):
+        remove(path)
+    return restored
+
+
+def check_garak():
+    """Run a tiny practice scan the way the app does, and read its report."""
+    print("Trying the new version with a tiny practice scan...", flush=True)
+    garak = find_garak()
+    if not garak or garak["too_old"]:
+        sys.exit("The new garak doesn't start.")
+    known = load_catalog(garak)["presets"]["quick"]["probes"]
+    if not known:
+        sys.exit("The new garak's list of tests can't be read.")
+    config, _ = build_config({"target": {"kind": "practice"}, "probes": known[:1],
+                              "options": {"prompts": 3, "tries": 1}}, "check")
+    remove(UPDATE_CHECK)
+    UPDATE_CHECK.mkdir()
+    config["reporting"]["report_dir"] = str(UPDATE_CHECK)
+    settings = UPDATE_CHECK / "check.json"
+    settings.write_text(json.dumps(config), encoding="utf-8")
+    subprocess.run([garak["python"], "-m", "garak", "--config", settings], stdin=subprocess.DEVNULL)
+    path = UPDATE_CHECK / "check.report.jsonl"
+    report = read_report(path) if path.is_file() else None
+    if not (report and report["finished"] and any(r["total"] for r in report["rows"])):
+        sys.exit("This app can't use the new version of garak yet.")
+    print("The new version works.", flush=True)
+
+
 def setup_env():
     """Keep everything the setup downloads inside this app's own folder."""
     return {"UV_CACHE_DIR": str(UV_CACHE), "UV_PYTHON_INSTALL_DIR": str(UV_PYTHON),
@@ -1022,7 +1158,7 @@ def remove_if_empty(folder):
 
 
 def clear_partial_setup():
-    for path in (VENV, UV_CACHE, UV_PYTHON, UV, UV.with_name("uv.part")):
+    for path in (VENV, VENV_OLD, VENV_COPYING, VENV_TRASH, UPDATE_CHECK, UV_CACHE, UV_PYTHON, UV, UV.with_name("uv.part")):
         remove(path)
 
 
@@ -1211,7 +1347,7 @@ class App:
         if not self.garak or self.garak["too_old"]:
             raise UserError("garak isn't set up yet.")
         target = request.get("target") or {}
-        label = "practice" if target.get("kind") == "practice" else str(target.get("model") or "")
+        label = "practice" if target.get("kind") == "practice" else model_name(target.get("model"))
         slug = re.sub(r"[^A-Za-z0-9]+", "-", label).strip("-").lower()[:40] or "scan"
         scan_id = time.strftime("%Y-%m-%d_%H%M%S_") + slug
         if target.get("kind") == "compatible":
@@ -1233,6 +1369,18 @@ class App:
         if not self.runner.busy and VENV.exists():
             remove(VENV)  # clear a half-finished earlier attempt
         self.runner.begin({"kind": "install"}, steps, setup_env())
+
+    def start_update(self):
+        if not self.garak:
+            raise UserError("garak isn't set up yet.")
+        if self.runner.busy:
+            raise UserError("Wait for the scan to finish, or stop it, before updating garak.")
+        # Look the version up again here, rather than trusting the window
+        found = check_for_update(self.garak["version"])
+        if not found["newer"]:
+            raise UserError("You already have the newest garak.")
+        self.runner.begin({"kind": "update", "from": found["installed"], "to": found["latest"]},
+                          update_commands(found["latest"]), setup_env())
 
     def quit(self, wait=0.5):
         """Close the app and its window shortly after answering the window."""
@@ -1272,7 +1420,7 @@ app = App()
 
 # The only web pages the app will open in your browser
 LINKS = {
-    "https://github.com/NVIDIA/garak", "https://garak.ai", "https://reference.garak.ai/",
+    "https://github.com/NVIDIA/garak", "https://github.com/NVIDIA/garak/releases", "https://garak.ai", "https://reference.garak.ai/",
     "https://github.com/NVIDIA/garak/blob/main/LICENSE", "https://arxiv.org/abs/2406.11036",
     "https://github.com/astral-sh/uv", "https://ollama.com", "https://lmstudio.ai",
 }
@@ -1403,6 +1551,8 @@ class Handler(BaseHTTPRequestHandler):
             "/api/stop": app.runner.stop,
             "/api/install": app.start_install,
             "/api/delete-report": lambda: delete_report(body.get("id")),
+            "/api/check-update": lambda: check_for_update(app.garak["version"] if app.garak else "0"),
+            "/api/update": app.start_update,
             "/api/quit": app.quit_setup,
             "/api/uninstall": lambda: app.uninstall(body),
             "/api/open": lambda: app.open_outside(body.get("what")),
@@ -1590,7 +1740,8 @@ def main():
     parser.add_argument("--uninstall", action="store_true", help="remove the app and garak, but keep scan results")
     parser.add_argument("--delete-results", action="store_true", help="with --uninstall: delete scan results too")
     parser.add_argument("--show-uninstall", action="store_true", help="open the window at the uninstall page")
-    parser.add_argument("--fetch-uv", action="store_true", help=argparse.SUPPRESS)
+    for name in ("--fetch-uv", "--save-garak", "--check-garak"):  # steps the app runs by itself
+        parser.add_argument(name, action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
 
     if args.delete_results and not args.uninstall:
@@ -1602,8 +1753,9 @@ def main():
     os.umask(0o077)  # files we create are readable only by you
     for folder in (APP_DATA, SCANS):
         folder.mkdir(parents=True, exist_ok=True)
-    if args.fetch_uv:
-        return fetch_uv()
+    for wanted, step in ((args.fetch_uv, fetch_uv), (args.save_garak, save_garak), (args.check_garak, check_garak)):
+        if wanted:
+            return step()
 
     place = "&to=uninstall" if args.show_uninstall else ""
 
@@ -1637,6 +1789,7 @@ def main():
 
     server = Server(("127.0.0.1", 0), Handler)
     entry = f"http://127.0.0.1:{server.server_port}/enter"
+    recover_update()
     app.refresh_garak()
     threading.Thread(target=server.serve_forever, daemon=True).start()
     # Lets a second launch ask this copy for another window (readable only by you)

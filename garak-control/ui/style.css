@@ -135,3 +135,5 @@ button.danger:hover:not(:disabled) { border-color: var(--fg); }
 .field + .note, .field + .warn { margin-top: 0; }
 label.tick small.bad { color: var(--bad); font-weight: 650; }
 label.tick small.weak { color: var(--weak); font-weight: 650; }
+#garak-version + button { padding: 6px 12px; }
+#app-version { display: block; color: var(--quiet); font-size: 12px; line-height: 1.2; }

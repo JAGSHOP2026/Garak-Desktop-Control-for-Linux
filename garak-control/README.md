@@ -58,13 +58,7 @@ garak scores replies automatically and makes mistakes. Press **Show examples** a
 
 ## Update garak
 
-Close the app, then run:
-
-```
-rm -r ~/.local/share/garak-control/venv
-```
-
-Open the app and press **Set up garak** again.
+Press **Updates** at the top of the app. It checks for a new garak release and installs it if you say so. The old version is kept until the new one passes a practice scan, and comes back if it doesn't.
 
 ## Remove the app
 
@@ -92,7 +86,7 @@ Versions 1.1.1 and older saved some files in the shared folders `~/.cache/uv` an
 
 ## Credits and license
 
-Garak Control is copyright 2026 The Garak Control Authors, under the Apache License 2.0. The full text is in `LICENSE`. New files should start with the same two-line notice as the existing ones.
+Garak Control is copyright 2026 The Garak Control Authors (@JAG_2026 & Claude AI), under the Apache License 2.0. The full text is in `LICENSE`. New files should start with the same two-line notice as the existing ones.
 
 Developed from [garak](https://github.com/NVIDIA/garak) ([garak.ai](https://garak.ai)), copyright (c) 2023 Leon Derczynski and copyright (c) 2023 NVIDIA CORPORATION & AFFILIATES, under the Apache License 2.0. See `NOTICE`, `ui/garak-license.txt`, or the **Credits** tab in the app.
 
